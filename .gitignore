@@ -7,3 +7,8 @@ bin/
 obj/
 *.user
 *.swp
+
+# `cuboidy-snap` output that rides along when a model directory is copied in.
+# It is a rendering OF a package, not part of one, and Godot imports every PNG
+# it finds as a texture.
+demo/models/*/snapshots/

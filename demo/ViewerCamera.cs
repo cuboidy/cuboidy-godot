@@ -25,11 +25,22 @@ public partial class ViewerCamera : Camera3D
 
     // Slack around what `Frame` was given, as a multiplier on its on-screen
     // extent. 1.0 is an exact fit.
-    [Export] public float Margin { get; set; } = 1.15f;
+    //
+    // Small on purpose: what `Frame` is handed is the union of every pose in
+    // the clip, so a model at any one instant already sits well inside it, and
+    // adding much here only pushes the camera further back than the wheel then
+    // has to bring it in.
+    [Export] public float Margin { get; set; } = 1.05f;
 
     [Export] public float DegreesPerPixel { get; set; } = 0.35f;
 
     [Export] public float ZoomStep { get; set; } = 1.12f;
+
+    // Pixels along the left edge that something else is drawn over — the
+    // control panel. `Frame` reserves them, so a model is fitted into the part
+    // of the window it can actually be seen in rather than into the middle of
+    // one with a panel sitting on top of its head.
+    [Export] public float LeftInset { get; set; }
 
     private Vector3 _target;
     private float _distance = 10f;
@@ -77,28 +88,39 @@ public partial class ViewerCamera : Camera3D
     {
         if (corners.Count == 0) return;
 
-        _target = center;
         Vector3 direction = Direction();
+        // `Up × direction` is the camera's own +X — its Z axis IS `direction`,
+        // since it looks along -Z — so this is screen-right, and the inset
+        // below depends on that sign.
         Vector3 right = Reference(direction).Cross(direction).Normalized();
         Vector3 up = direction.Cross(right);
         (float tanH, float tanV) = Tangents();
 
+        Vector2 viewport = GetViewport().GetVisibleRect().Size;
+        float width = Mathf.Max(viewport.X, 1f);
+        float visible = Mathf.Clamp((width - LeftInset) / width, 0.05f, 1f);
+
         // A corner at camera-space depth `distance - depth` fits laterally when
         // `lateral <= (distance - depth) * tan`, so each corner sets a floor of
         // `depth + lateral / tan`, and the distance is the largest of them.
+        // `visible` narrows the horizontal half-angle to the uncovered strip.
         float distance = 0.001f;
         float extent = 0.001f;
         foreach (Vector3 corner in corners)
         {
             Vector3 v = corner - center;
             float depth = v.Dot(direction);
-            distance = Mathf.Max(distance, depth + Mathf.Abs(v.Dot(right)) * Margin / tanH);
+            distance = Mathf.Max(distance, depth + Mathf.Abs(v.Dot(right)) * Margin / (tanH * visible));
             distance = Mathf.Max(distance, depth + Mathf.Abs(v.Dot(up)) * Margin / tanV);
             extent = Mathf.Max(extent, v.Length());
         }
 
         _distance = distance;
         _extent = extent;
+        // Aim left of the model by half the covered strip, which slides it
+        // right by the same amount — into the middle of what is visible. The
+        // narrowed half-angle above is what reserved the room for it.
+        _target = center - right * (LeftInset * 0.5f * (2f * distance * tanH / width));
         Apply();
     }
 

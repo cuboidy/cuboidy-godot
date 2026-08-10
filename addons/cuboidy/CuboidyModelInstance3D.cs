@@ -140,6 +140,11 @@ public partial class CuboidyModelInstance3D : Node3D
     public void Rebuild()
     {
         Clear();
+        // The "no such clip" complaint is about a clip in a MODEL, and the
+        // model is about to change. Without this, swapping to a package that
+        // lacks the current clip warns once ever rather than once per package,
+        // and the second package to lack it says nothing.
+        _missingClip = null;
         if (string.IsNullOrEmpty(_modelPath)) return;
 
         // Through `CuboidyPackageReader`, not `CuboidyModel.Load`: the
@@ -301,21 +306,28 @@ public partial class CuboidyModelInstance3D : Node3D
         return new Transform3D(rotation, position * _voxelSize);
     }
 
-    // One box per drawn part, in this node's own space, NOT merged.
+    // The eight corners of every drawn part's box, in this node's own space —
+    // corners rather than boxes, and per part rather than merged.
     //
-    // Unmerged because an articulated model is mostly air: a fox is four thin
-    // legs, a thin tail and a body, and the box around all of them is roughly
-    // twice the volume of their union. A camera fitted to the merged box
-    // frames the empty corners along with the animal.
+    // CORNERS because a `Transform3D * Aabb` is the axis-aligned box around a
+    // rotated one, which inflates it by up to √3. A rig is mostly rotated
+    // parts, and something fitting a camera to the result stands back far
+    // enough to frame the inflation too. Carrying the corners costs the same
+    // eight points and loses nothing.
     //
-    // Tighter than `CuboidyModel.WorldBounds` for a second, independent
-    // reason: that one measures each part's DECLARED size, so a part whose
-    // voxels do not fill its grid — which is most of them — is over-counted.
-    // These are the boxes around what was actually built.
-    public IReadOnlyList<Aabb> PartBounds()
+    // PER PART because an articulated model is mostly air: a fox is four thin
+    // legs, a thin tail and a body, and no single part reaches the corner of
+    // the box around all of them where the widest, the lowest and the
+    // frontmost meet.
+    //
+    // Tighter than `CuboidyModel.WorldBounds` for a third, independent reason:
+    // that one measures each part's DECLARED size, so a part whose voxels do
+    // not fill its grid — which is most of them — is over-counted. These come
+    // from what was actually built.
+    public IReadOnlyList<Vector3> PartCorners()
     {
-        var boxes = new List<Aabb>();
-        if (_rig is null) return boxes;
+        var corners = new List<Vector3>();
+        if (_rig is null) return corners;
 
         foreach (MeshInstance3D instance in _parts.Values)
         {
@@ -327,18 +339,23 @@ public partial class CuboidyModelInstance3D : Node3D
 
             // The parts hang off the rig, so its `VoxelSize` scale is applied
             // on the way out.
-            boxes.Add(_rig.Transform * (instance.Transform * instance.GetAabb()));
+            Transform3D toModel = _rig.Transform * instance.Transform;
+            Aabb box = instance.GetAabb();
+            for (int i = 0; i < 8; i++) corners.Add(toModel * box.GetEndpoint(i));
         }
 
-        return boxes;
+        return corners;
     }
 
-    // `PartBounds` merged: the single box the whole model occupies.
+    // `PartCorners` collapsed: the single box the whole model occupies.
     public Aabb VisualBounds()
     {
-        Aabb? box = null;
-        foreach (Aabb part in PartBounds()) box = box is null ? part : box.Value.Merge(part);
-        return box ?? new Aabb();
+        IReadOnlyList<Vector3> corners = PartCorners();
+        if (corners.Count == 0) return new Aabb();
+
+        var box = new Aabb(corners[0], Vector3.Zero);
+        for (int i = 1; i < corners.Count; i++) box = box.Expand(corners[i]);
+        return box;
     }
 
     // SPEC §7.7, as one transform. A part-local point v lands at

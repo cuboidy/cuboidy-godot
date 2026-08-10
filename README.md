@@ -5,10 +5,10 @@ a demo project that exercises it.
 
 ```
 addons/cuboidy/     the addon. Depends on the `Cuboidy` C# library, nothing else
-demo/Demo.tscn      a fox, trotting. The main scene
+demo/Demo.tscn      a viewer: pick any of the models, pick a clip, play it
 demo/Sockets.tscn   a knight walking with a sword on its §6.12 `weapon` socket
-demo/models/        COPIES of cuboidy/models/{fox,knight,sword} — Godot cannot
-                    reach outside res://
+demo/models/        COPIES of all nine cuboidy/models — Godot cannot reach
+                    outside res://
 ```
 
 The split is one-directional and worth keeping that way: `demo/` may reference
@@ -37,7 +37,9 @@ the web export are out of range, which is the trade the C# library's plan
 document records and accepts.
 
 Drag to turn the model, wheel to zoom, right- or middle-drag to pan, `F` to
-re-fit the camera to whatever is on screen.
+re-fit the camera to whatever is on screen, `Space` to play or pause. The
+sidebar picks the model and the clip and scrubs the time; its model list is
+read off `demo/models/`, so a package dropped in there turns up in it.
 
 The demo also renders one frame and quits, which is how a change to either
 conversion below gets checked against a picture rather than against a feeling:

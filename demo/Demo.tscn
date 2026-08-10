@@ -1,8 +1,9 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://demo/DemoRig.cs" id="1_rig"]
 [ext_resource type="Script" path="res://addons/cuboidy/CuboidyModelInstance3D.cs" id="2_model"]
 [ext_resource type="Script" path="res://demo/ViewerCamera.cs" id="4_cam"]
+[ext_resource type="Script" path="res://demo/ViewerPanel.cs" id="5_panel"]
 
 [sub_resource type="Environment" id="Environment_1"]
 background_mode = 1
@@ -14,7 +15,7 @@ tonemap_mode = 2
 
 [node name="Demo" type="Node3D" node_paths=PackedStringArray("Model", "Camera")]
 script = ExtResource("1_rig")
-Model = NodePath("Fox")
+Model = NodePath("Model")
 Camera = NodePath("Camera3D")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
@@ -33,8 +34,13 @@ shadow_enabled = true
 transform = Transform3D(-0.7593, 0, 0.6509, 0.2015, 0.951, 0.235, -0.6189, 0.3095, -0.722, 0, 0, 0)
 light_energy = 0.35
 
-[node name="Fox" type="Node3D" parent="."]
+[node name="Model" type="Node3D" parent="."]
 script = ExtResource("2_model")
 ModelPath = "res://demo/models/fox"
 VoxelSize = 1.0
 Clip = "trot"
+
+[node name="Panel" type="CanvasLayer" parent="." node_paths=PackedStringArray("Rig", "Model")]
+script = ExtResource("5_panel")
+Rig = NodePath("..")
+Model = NodePath("../Model")

@@ -65,9 +65,12 @@ public partial class DemoRig : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F })
+        if (@event is not InputEventKey { Pressed: true, Echo: false } key) return;
+
+        switch (key.Keycode)
         {
-            FrameModel();
+            case Key.F: FrameModel(); break;
+            case Key.Space when Model is not null: Model.Playing = !Model.Playing; break;
         }
     }
 
@@ -166,20 +169,12 @@ public partial class DemoRig : Node3D
         foreach (Node child in node.GetChildren()) Settle(child);
     }
 
-    // Every PART's box corners, not each model's own box. A model's box is
-    // mostly air — a fox is four thin legs, a thin tail and a body, and no
-    // single part reaches the corner where the widest, the lowest and the
-    // frontmost meet. Fitting that corner frames the emptiness with it.
     private static void Collect(Node node, List<Vector3> into)
     {
         if (node is CuboidyModelInstance3D model)
         {
             Transform3D toWorld = model.GlobalTransform;
-            foreach (Aabb part in model.PartBounds())
-            {
-                Aabb world = toWorld * part;
-                for (int i = 0; i < 8; i++) into.Add(world.GetEndpoint(i));
-            }
+            foreach (Vector3 corner in model.PartCorners()) into.Add(toWorld * corner);
         }
 
         foreach (Node child in node.GetChildren()) Collect(child, into);
