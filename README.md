@@ -50,16 +50,25 @@ Drawing and animation both work. A package loads, every resolved part becomes
 a `MeshInstance3D`, and `Clip` / `Time` / `Playing` / `Speed` on the node play
 a §6.3 clip — in the editor viewport too, since the node is `[Tool]`.
 
+Models are read through Godot's `FileAccess`, so `ModelPath` may be `res://`,
+`user://` or an absolute path, and a `res://` model keeps working once it is
+inside an exported `.pck`. One thing there is untested: whether Godot's
+exporter includes loose `.json` files by default, or whether `*.json` has to be
+added to the export preset's non-resource filter. Check that against a real
+export before shipping a game with this.
+
 Not yet here, in the order it is wanted:
 
-- **An `EditorImportPlugin`.** Until it exists, a model is read through
-  `System.IO` from a globalized `res://` path, which holds in the editor and in
-  a debug run and stops holding the moment the model is inside an exported
-  `.pck`. This is the one thing between here and a shipping game.
 - **Sockets.** `CuboidyModel.PublishedSocketFrame` is there; a `Node3D` marker
   per socket is not.
+- **An `EditorImportPlugin`.** No longer needed to reach a `.pck`, so what is
+  left for it is baking — a resolved model as a Godot resource, so the runtime
+  parses no JSON and builds no mesh at load. Worth doing when a model is big
+  enough to notice, not before. Note that a Godot importer hooks a FILE
+  EXTENSION and a Cuboidy package is a DIRECTORY, so it would have to claim
+  `.json` or require SPEC §13's packed `.cuboidy` form.
 - **`plugin.cfg`.** `[GlobalClass]` is enough to register the node type, so
-  there is nothing for an `EditorPlugin` to do until the import plugin needs
+  there is nothing for an `EditorPlugin` to do until something needs
   registering.
 
 ## Notes for anyone changing the addon
@@ -75,3 +84,13 @@ thing here that knows about a GPU. Two conversions live in
 And one in `CuboidyModelInstance3D`: §7.7 scale applies to the pivot-relative
 offset *before* the rotation and does not propagate to children, which is why
 the rig is a flat list of parts rather than the manifest's tree.
+
+`CuboidyPackageReader` is a third: it replicates `PackageLoader.LoadDirectory`
+step for step over `FileAccess`, and the library's own comments are the
+specification for what those steps have to be. The subtle one is that it reads
+BYTES and decodes them itself rather than calling `FileAccess.GetAsText` —
+SPEC §9 forbids a byte-order mark, and the reference enforces that only by the
+JSON parser choking on the U+FEFF, so a reader that strips it accepts what
+every other implementation rejects. If that file changes, check it the way it
+was checked here: load the same package through `CuboidyModel.Load` and
+through this reader, with and without a BOM, and compare the error codes.

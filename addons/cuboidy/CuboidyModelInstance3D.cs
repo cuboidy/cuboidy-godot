@@ -135,12 +135,12 @@ public partial class CuboidyModelInstance3D : Node3D
         Clear();
         if (string.IsNullOrEmpty(_modelPath)) return;
 
-        // `PackageLoader` reads through `System.IO`, so it needs a real
-        // filesystem path. That holds in the editor and in a debug run and
-        // stops holding once the model is inside an exported `.pck` — which is
-        // what the import plugin is for.
-        string directory = ProjectSettings.GlobalizePath(_modelPath);
-        Cub.Result<CubRt.CuboidyModel> loaded = CubRt.CuboidyModel.Load(directory);
+        // Through `CuboidyPackageReader`, not `CuboidyModel.Load`: the
+        // library's own loader reads with `System.IO`, which cannot see inside
+        // an exported `.pck`. The reader walks the same sequence over Godot's
+        // `FileAccess`, so this path may be `res://`, `user://` or an absolute
+        // one, and it keeps working after export.
+        Cub.Result<CubRt.CuboidyModel> loaded = CuboidyPackageReader.LoadModel(_modelPath);
         if (!loaded.Ok)
         {
             GD.PushError($"cuboidy: cannot load '{_modelPath}': [{loaded.Code}] {loaded.Message}");
