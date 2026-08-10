@@ -7,6 +7,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using Godot;
+using Cub = Cuboidy;
 
 namespace CuboidyGodot.Demo;
 
@@ -73,10 +74,8 @@ public partial class DemoRig : Node3D
             }
         }
 
-        // After `--at`, so the framing is fitted to the pose that will be
-        // captured. The clip moves the model only a little — the fox's body
-        // travels a quarter of a voxel — so `Margin` absorbs the rest of it
-        // while the clip plays.
+        // After `--at`, which decides what `ClipCorners` restores the model to
+        // when it is done sampling.
         FrameModel();
     }
 
@@ -132,17 +131,11 @@ public partial class DemoRig : Node3D
         float tanH = keepWidth ? tan : tan * aspect;
         float tanV = keepWidth ? tan / aspect : tan;
 
-        // Every PART's box corners, not the model's. The model's own box is
-        // mostly air — a fox is four thin legs, a thin tail and a body, and no
-        // single part reaches the corner where the widest, the lowest and the
-        // frontmost meet. Fitting that corner frames the emptiness with it.
-        Transform3D toWorld = Model.GlobalTransform;
-        var corners = new List<Vector3>();
-        foreach (Aabb part in Model.PartBounds())
-        {
-            Aabb world = toWorld * part;
-            for (int i = 0; i < 8; i++) corners.Add(world.GetEndpoint(i));
-        }
+        // EVERY model under the rig, not just `Model` — a sword riding a
+        // knight's socket is a second one, and framing only the knight cuts
+        // the blade off at the edge of the picture. `Model` still decides
+        // where the camera AIMS; this decides how far back it stands.
+        List<Vector3> corners = ClipCorners();
 
         if (corners.Count == 0)
         {
@@ -177,5 +170,77 @@ public partial class DemoRig : Node3D
         // has backed off far enough to frame a model authored in whole voxels.
         Camera.Near = Mathf.Max(distance * 0.01f, 0.05f);
         Camera.Far = distance * 4f;
+    }
+
+    // Every corner the clip ever reaches, sampled across its whole duration —
+    // the same choice `cuboidy-gif` makes, and for the same reason it states:
+    // the camera is fixed across every frame "so the model does not rescale as
+    // it moves and you can compare a foot's height between frames".
+    //
+    // Fitting one pose instead is not merely less stable, it is wrong here. A
+    // knight's sword swings through an arc several times its own length; a
+    // frame that fits the arm down has the blade leaving the picture on the
+    // way up.
+    private List<Vector3> ClipCorners()
+    {
+        var corners = new List<Vector3>();
+        double duration = ClipDuration();
+
+        if (duration <= 0)
+        {
+            Settle(this);
+            Collect(this, corners);
+            return corners;
+        }
+
+        double resume = Model!.Time;
+        const int samples = 24;
+        for (int i = 0; i <= samples; i++)
+        {
+            Model.Time = duration * i / samples;
+            Settle(this);
+            Collect(this, corners);
+        }
+
+        Model.Time = resume;
+        Settle(this);
+        return corners;
+    }
+
+    private double ClipDuration()
+    {
+        if (Model?.Model is null || Model.Clip.Length == 0) return 0;
+        return Model.Model.Clips.TryGetValue(Model.Clip, out Cub.InlineAnimation? clip)
+            ? clip.Duration
+            : 0;
+    }
+
+    // The guests ride sockets, and `_Process` has not run yet — Godot calls it
+    // parents-first, so this node's own would come before theirs anyway. Ask
+    // them to catch up, or the camera is fitted to a sword hanging where the
+    // scene file left it rather than where the pose puts it.
+    private static void Settle(Node node)
+    {
+        if (node is SocketFollow follow) follow.Follow();
+        foreach (Node child in node.GetChildren()) Settle(child);
+    }
+
+    // Every PART's box corners, not each model's own box. A model's box is
+    // mostly air — a fox is four thin legs, a thin tail and a body, and no
+    // single part reaches the corner where the widest, the lowest and the
+    // frontmost meet. Fitting that corner frames the emptiness with it.
+    private static void Collect(Node node, List<Vector3> into)
+    {
+        if (node is CuboidyModelInstance3D model)
+        {
+            Transform3D toWorld = model.GlobalTransform;
+            foreach (Aabb part in model.PartBounds())
+            {
+                Aabb world = toWorld * part;
+                for (int i = 0; i < 8; i++) into.Add(world.GetEndpoint(i));
+            }
+        }
+
+        foreach (Node child in node.GetChildren()) Collect(child, into);
     }
 }

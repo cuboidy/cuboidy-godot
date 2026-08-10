@@ -5,8 +5,10 @@ a demo project that exercises it.
 
 ```
 addons/cuboidy/     the addon. Depends on the `Cuboidy` C# library, nothing else
-demo/               a scene that draws a fox. Not part of the addon
-demo/models/fox/    a COPY of cuboidy/models/fox — Godot cannot reach outside res://
+demo/Demo.tscn      a fox, trotting. The main scene
+demo/Sockets.tscn   a knight walking with a sword on its §6.12 `weapon` socket
+demo/models/        COPIES of cuboidy/models/{fox,knight,sword} — Godot cannot
+                    reach outside res://
 ```
 
 The split is one-directional and worth keeping that way: `demo/` may reference
@@ -46,21 +48,25 @@ frame timing put it, and two such stills differ whether or not anything broke.
 
 ## Status
 
-Drawing and animation both work. A package loads, every resolved part becomes
-a `MeshInstance3D`, and `Clip` / `Time` / `Playing` / `Speed` on the node play
-a §6.3 clip — in the editor viewport too, since the node is `[Tool]`.
+Drawing, animation and sockets all work. A package loads, every resolved part
+becomes a `MeshInstance3D`, `Clip` / `Time` / `Playing` / `Speed` play a §6.3
+clip — in the editor viewport too, since the node is `[Tool]` — and every
+§6.12 published socket becomes a `Node3D` that `Socket(name)` hands back for a
+guest to be attached to.
 
 Models are read through Godot's `FileAccess`, so `ModelPath` may be `res://`,
 `user://` or an absolute path, and a `res://` model keeps working once it is
-inside an exported `.pck`. One thing there is untested: whether Godot's
-exporter includes loose `.json` files by default, or whether `*.json` has to be
-added to the export preset's non-resource filter. Check that against a real
-export before shipping a game with this.
+inside an exported `.pck` — verified by packing a model with `PCKPacker` under
+a path that exists nowhere on disk and reading it back.
+
+One thing there is untested, because it is about the EXPORTER rather than the
+reader: whether Godot puts loose `.json` files into the `.pck` by default, or
+whether `*.json` has to be added to the export preset's non-resource filter.
+Godot runs no import step on them — there are no `.import` sidecars beside the
+models — so check it against a real export before shipping a game with this.
 
 Not yet here, in the order it is wanted:
 
-- **Sockets.** `CuboidyModel.PublishedSocketFrame` is there; a `Node3D` marker
-  per socket is not.
 - **An `EditorImportPlugin`.** No longer needed to reach a `.pck`, so what is
   left for it is baking — a resolved model as a Godot resource, so the runtime
   parses no JSON and builds no mesh at load. Worth doing when a model is big

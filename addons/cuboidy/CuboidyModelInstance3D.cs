@@ -22,7 +22,9 @@ public partial class CuboidyModelInstance3D : Node3D
     private double _time;
     private string? _missingClip;
     private Node3D? _rig;
+    private Node3D? _socketRoot;
     private readonly Dictionary<string, MeshInstance3D> _parts = new();
+    private readonly Dictionary<string, Node3D> _sockets = new();
 
     // A package is a DIRECTORY — the one holding `cuboidy.json` (SPEC §3) —
     // not a file, so the inspector offers a folder picker.
@@ -47,7 +49,11 @@ public partial class CuboidyModelInstance3D : Node3D
         set
         {
             _voxelSize = value;
-            if (_rig is not null) _rig.Scale = Vector3.One * _voxelSize;
+            if (_rig is null) return;
+            _rig.Scale = Vector3.One * _voxelSize;
+            // The sockets do not hang off the rig and so are not carried by
+            // its scale — see `Rebuild`. They have to be re-placed by hand.
+            Repose();
         }
     }
 
@@ -182,6 +188,30 @@ public partial class CuboidyModelInstance3D : Node3D
             _parts[placement.Name] = instance;
         }
 
+        // §6.12 sockets, one `Node3D` each under the PUBLISHED name — the only
+        // name a consumer is meant to use. Attach a guest to one and it rides
+        // the host: a sword in a hand that swings, a beacon on a tower.
+        //
+        // Deliberately NOT under the rig. `VoxelSize` scales the rig, and a
+        // guest parented to a socket would inherit that scale — but §7.8 is
+        // explicit that a socket frame carries position and orientation only,
+        // so "a held sword travels to the right place at its own size rather
+        // than being deformed by whatever the wielder's torso is doing". The
+        // voxels-to-metres conversion is applied to the socket's POSITION
+        // instead, in `SocketTransform`.
+        //
+        // The set of names is fixed here rather than per pose: a published name
+        // resolves or does not, and posing moves a socket without ever adding
+        // or removing one.
+        _socketRoot = new Node3D { Name = "Sockets" };
+        AddChild(_socketRoot);
+        foreach (KeyValuePair<string, CubRt.Frame> entry in model.SocketFrames())
+        {
+            var socket = new Node3D { Name = entry.Key };
+            _socketRoot.AddChild(socket);
+            _sockets[entry.Key] = socket;
+        }
+
         Repose();
         // The `Clip` dropdown is built from the clips this model turned out to
         // have, so the inspector has to be told they changed.
@@ -234,6 +264,40 @@ public partial class CuboidyModelInstance3D : Node3D
             // missing, which is exactly the kind of thing a port drops.
             instance.Visible = placement.Visible;
         }
+
+        // A second rig walk, and only for a model that publishes something:
+        // `SocketFrames` returns empty before computing anything when the
+        // manifest declares no sockets, so the common case pays nothing. The
+        // walk could be shared with `Placements` by assembling the placements
+        // here instead — which is precisely the pivot/scale/visible assembly
+        // `Placements` exists to keep callers from getting wrong.
+        if (_sockets.Count == 0) return;
+        foreach (KeyValuePair<string, CubRt.Frame> entry in Model.SocketFrames(poses))
+        {
+            if (_sockets.TryGetValue(entry.Key, out Node3D? socket))
+            {
+                socket.Transform = SocketTransform(entry.Value);
+            }
+        }
+    }
+
+    // The node a guest attaches to, or null for a name this model does not
+    // publish — §11.6's consumer-side `unknown`, which the caller decides how
+    // loudly to report.
+    public Node3D? Socket(string publishedName) =>
+        _sockets.TryGetValue(publishedName, out Node3D? socket) ? socket : null;
+
+    public IReadOnlyCollection<string> SocketNames => _sockets.Keys;
+
+    // §7.8: position and orientation, and NO scale. `VoxelSize` converts where
+    // the socket is; it must not reach whatever is attached to it.
+    private Transform3D SocketTransform(CubRt.Frame frame)
+    {
+        var rotation = new Basis(new Quaternion(
+            (float)frame.Quat.X, (float)frame.Quat.Y, (float)frame.Quat.Z, (float)frame.Quat.W));
+        var position = new Vector3(
+            (float)frame.Pos.X, (float)frame.Pos.Y, (float)frame.Pos.Z);
+        return new Transform3D(rotation, position * _voxelSize);
     }
 
     // One box per drawn part, in this node's own space, NOT merged.
@@ -310,15 +374,22 @@ public partial class CuboidyModelInstance3D : Node3D
     {
         Model = null;
         _parts.Clear();
-        if (_rig is null) return;
+        _sockets.Clear();
 
-        // Removed before it is freed, so a rebuild in the same frame does not
-        // briefly have two rigs — `QueueFree` alone runs at the end of it.
+        // Removed before they are freed, so a rebuild in the same frame does
+        // not briefly have two rigs — `QueueFree` alone runs at the end of it.
         // Nothing here is ever given an `Owner`, which is what keeps generated
         // nodes out of the saved `.tscn` while `[Tool]` builds them in the
         // editor.
-        RemoveChild(_rig);
-        _rig.QueueFree();
-        _rig = null;
+        Discard(ref _rig);
+        Discard(ref _socketRoot);
+    }
+
+    private void Discard(ref Node3D? node)
+    {
+        if (node is null) return;
+        RemoveChild(node);
+        node.QueueFree();
+        node = null;
     }
 }
