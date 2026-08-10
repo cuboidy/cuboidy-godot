@@ -1,0 +1,8 @@
+# Same rule as the `cuboidy` repository, for the same reason: the models under
+# demo/ are Cuboidy files, whose serializers emit `\n` and whose test suite
+# asserts a byte-level fixed point. A CRLF working tree makes every tool that
+# writes one rewrite the whole file.
+#
+# Godot's own text formats (.tscn, .godot, .uid) are LF everywhere too, so the
+# rule costs nothing to extend to the rest of the tree.
+* text=auto eol=lf

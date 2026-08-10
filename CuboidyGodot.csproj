@@ -1,0 +1,22 @@
+<Project Sdk="Godot.NET.Sdk/4.7.0">
+
+  <PropertyGroup>
+    <!-- Godot's .NET build runs net8.0; the Cuboidy library targets it too. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>CuboidyGodot</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      A ProjectReference to the sibling checkout while both move together. It
+      becomes a PackageReference on the published `Cuboidy` NuGet package when
+      this addon is submitted to the Asset Library — an addon a user installs
+      cannot reference a path on this machine.
+    -->
+    <ProjectReference Include="..\cuboidy\csharp\Cuboidy\Cuboidy.csproj" />
+  </ItemGroup>
+
+</Project>

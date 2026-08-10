@@ -1,0 +1,37 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://demo/DemoRig.cs" id="1_rig"]
+[ext_resource type="Script" path="res://addons/cuboidy/CuboidyModelInstance3D.cs" id="2_model"]
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 1
+background_color = Color(0.098, 0.102, 0.125, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.45, 0.5, 0.62, 1)
+ambient_light_energy = 0.55
+tonemap_mode = 2
+
+[node name="Demo" type="Node3D" node_paths=PackedStringArray("Model", "Camera")]
+script = ExtResource("1_rig")
+Model = NodePath("Fox")
+Camera = NodePath("Camera3D")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_1")
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 70)
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.6644, 0, -0.7474, -0.5971, 0.6013, -0.5308, 0.4494, 0.799, 0.3995, 0, 0, 0)
+light_energy = 1.1
+shadow_enabled = true
+
+[node name="FillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.7593, 0, 0.6509, 0.2015, 0.951, 0.235, -0.6189, 0.3095, -0.722, 0, 0, 0)
+light_energy = 0.35
+
+[node name="Fox" type="Node3D" parent="."]
+script = ExtResource("2_model")
+ModelPath = "res://demo/models/fox"
+VoxelSize = 1.0

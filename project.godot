@@ -1,0 +1,19 @@
+; Engine configuration file.
+; Hand-written rather than generated, so every line here is one somebody chose.
+
+config_version=5
+
+[application]
+
+config/name="cuboidy-godot"
+config/description="Godot addon for the Cuboidy voxel model format."
+run/main_scene="res://demo/Demo.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+
+[dotnet]
+
+project/assembly_name="CuboidyGodot"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
