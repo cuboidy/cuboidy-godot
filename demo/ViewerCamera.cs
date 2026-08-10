@@ -70,10 +70,12 @@ public partial class ViewerCamera : Camera3D
                 // Dragging right turns the model to the right, which means the
                 // camera goes the other way around it.
                 Yaw -= motion.Relative.X * DegreesPerPixel;
-                // Clamped short of the poles: at ±90 the view direction is
-                // parallel to `Vector3.Up` and there is no way left to say
-                // which way is up.
-                Pitch = Mathf.Clamp(Pitch + motion.Relative.Y * DegreesPerPixel, -89f, 89f);
+                // ±90 is straight down and straight up, and both are reachable:
+                // the orientation is built from these two angles rather than
+                // aimed with a world up-vector, so nothing degenerates there.
+                // Past them the model would hang upside down, which is not a
+                // view anyone drags towards on purpose.
+                Pitch = Mathf.Clamp(Pitch + motion.Relative.Y * DegreesPerPixel, -90f, 90f);
                 Apply();
                 break;
 
@@ -88,12 +90,12 @@ public partial class ViewerCamera : Camera3D
     {
         if (corners.Count == 0) return;
 
-        Vector3 direction = Direction();
-        // `Up × direction` is the camera's own +X — its Z axis IS `direction`,
-        // since it looks along -Z — so this is screen-right, and the inset
-        // below depends on that sign.
-        Vector3 right = Reference(direction).Cross(direction).Normalized();
-        Vector3 up = direction.Cross(right);
+        // The camera's own axes, taken from the orientation it is about to
+        // have rather than reconstructed from a world up-vector.
+        Basis orientation = Orientation();
+        Vector3 right = orientation.X;
+        Vector3 up = orientation.Y;
+        Vector3 direction = orientation.Z;
         (float tanH, float tanV) = Tangents();
 
         Vector2 viewport = GetViewport().GetVisibleRect().Size;
@@ -115,12 +117,15 @@ public partial class ViewerCamera : Camera3D
             extent = Mathf.Max(extent, v.Length());
         }
 
+        // `_target` is the model's own centre and nothing else. The panel
+        // offset used to be folded in here, and that is exactly wrong: the
+        // target is what an orbit turns AROUND, so a model shifted by baking
+        // the offset into it swung about a point off to its left. `Apply`
+        // slides the eye and the aim by the same vector instead, which moves
+        // the picture without moving the pivot.
+        _target = center;
         _distance = distance;
         _extent = extent;
-        // Aim left of the model by half the covered strip, which slides it
-        // right by the same amount — into the middle of what is visible. The
-        // narrowed half-angle above is what reserved the room for it.
-        _target = center - right * (LeftInset * 0.5f * (2f * distance * tanH / width));
         Apply();
     }
 
@@ -147,9 +152,26 @@ public partial class ViewerCamera : Camera3D
 
     private void Apply()
     {
-        Vector3 direction = Direction();
-        GlobalPosition = _target + direction * _distance;
-        LookAt(_target, Reference(direction));
+        // Built from yaw and pitch, NOT aimed with `LookAt` and a world
+        // up-vector. That is the whole reason looking from overhead works:
+        // `LookAt` needs an up that is not parallel to the view, so it needs a
+        // second one near the poles, and swapping between them rolls the
+        // picture 90° a few degrees before the limit — the camera appeared to
+        // seize up when it was really flipping and then hitting the clamp.
+        // Two angles with no roll between them have no such case.
+        Basis orientation = Orientation();
+
+        // Shifting the eye AND the aim by the same vector leaves the view
+        // direction alone and simply slides the picture — a screen-space pan,
+        // not a change of pivot. `_target` stays the model's own centre, which
+        // is what an orbit has to turn around. Rebuilt from the current axes
+        // every time, so the model holds its place on screen as the camera
+        // orbits, and scaled by `_distance`, so it holds it as the wheel goes
+        // in and out.
+        Vector3 shift = -orientation.X * ScreenShift();
+
+        GlobalTransform = new Transform3D(
+            orientation, _target + shift + (orientation.Z * _distance));
 
         // Both planes track the distance, because a model authored in whole
         // voxels is framed from far enough away that the 0.05 default z-fights,
@@ -160,14 +182,23 @@ public partial class ViewerCamera : Camera3D
         Far = _distance + (_extent * 4f) + 1f;
     }
 
-    private Vector3 Direction() =>
-        Basis.FromEuler(new Vector3(Mathf.DegToRad(-Pitch), Mathf.DegToRad(Yaw), 0f))
-        * Vector3.Back;
+    // Half the covered strip, in world units at the depth being aimed at.
+    private float ScreenShift()
+    {
+        if (LeftInset <= 0f) return 0f;
+        Vector2 viewport = GetViewport().GetVisibleRect().Size;
+        float width = Mathf.Max(viewport.X, 1f);
+        (float tanH, _) = Tangents();
+        return LeftInset * 0.5f * (2f * _distance * tanH / width);
+    }
 
-    // `Vector3.Up` degenerates as an up-reference when the camera is directly
-    // overhead, which `Pitch` is allowed to approach.
-    private static Vector3 Reference(Vector3 direction) =>
-        Mathf.Abs(direction.Dot(Vector3.Up)) > 0.999f ? Vector3.Forward : Vector3.Up;
+    // The camera's orientation, straight from the two angles. Its columns are
+    // the camera's own axes — X right, Y up, Z back — so `Z` is the direction
+    // from the target towards the eye, which is what everything here calls the
+    // view direction. The euler's third angle is zero, which is what says the
+    // camera never rolls.
+    private Basis Orientation() =>
+        Basis.FromEuler(new Vector3(Mathf.DegToRad(-Pitch), Mathf.DegToRad(Yaw), 0f));
 
     // Godot's `Fov` is vertical under the default `KeepHeight` and horizontal
     // under `KeepWidth`. Reading which is in force costs one branch; guessing
