@@ -119,11 +119,35 @@ public partial class DemoRig : Node3D
             return;
         }
 
-        // `Model` decides where the camera AIMS; the corners decide how far
-        // back it stands. The two differ whenever a second model is on screen
-        // — a sword riding a knight's socket — and aiming between them would
-        // put the knight off to one side.
-        Camera.Frame(corners, Model.GlobalTransform * Model.VisualBounds().GetCenter());
+        // The pivot: the model's own origin in X and Z, and the middle of
+        // everything the clip reaches in Y.
+        //
+        // Its origin rather than the middle of its box, because that is the
+        // point a package is authored around — every manifest positions its
+        // parts from there — and it is where the grid's two axes cross, so the
+        // model turns about the crosshair it stands on. It is also the only
+        // horizontal pivot that does not move: a box centre shifts with the
+        // pose, with the clip, and with the model, so the thing under the
+        // cursor slides out from under it.
+        //
+        // A package authored well off its own origin pays for this, and two of
+        // the nine do: the koi's body sits 9.6 forward of it and the orrery's
+        // 2.0 to one side, so the camera stands about 1.45x further back than a
+        // box centre would need. Every other package is within a voxel or two
+        // of symmetric and pays nothing.
+        //
+        // Y is taken from `corners` — the whole clip — rather than from the
+        // current pose, so the height does not drift while an animation plays.
+        float low = float.MaxValue;
+        float high = float.MinValue;
+        foreach (Vector3 corner in corners)
+        {
+            low = Mathf.Min(low, corner.Y);
+            high = Mathf.Max(high, corner.Y);
+        }
+
+        Vector3 origin = Model.GlobalTransform.Origin;
+        Camera.Frame(corners, new Vector3(origin.X, (low + high) * 0.5f, origin.Z));
     }
 
     // Every corner the clip ever reaches, sampled across its whole duration —
