@@ -36,15 +36,20 @@ Being C#, this addon reaches Godot's .NET build only. The standard build and
 the web export are out of range, which is the trade the C# library's plan
 document records and accepts.
 
+Drag to turn the model, wheel to zoom, right- or middle-drag to pan, `F` to
+re-fit the camera to whatever is on screen.
+
 The demo also renders one frame and quits, which is how a change to either
 conversion below gets checked against a picture rather than against a feeling:
 
 ```sh
-godot --path . --resolution 1280x800 -- --screenshot=shot.png --at=0.3
+godot --path . --resolution 1280x800 -- --screenshot=shot.png --at=0.3 --yaw=270 --pitch=0
 ```
 
 `--at` pauses the clip at a given second. Without it the capture lands wherever
 frame timing put it, and two such stills differ whether or not anything broke.
+`--yaw` and `--pitch` aim the camera: `--yaw=270 --pitch=0` is the view
+`cuboidy-snap` calls `side`, which is what makes the two renderers comparable.
 
 ## Status
 

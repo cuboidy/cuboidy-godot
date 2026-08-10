@@ -1,5 +1,9 @@
-// The demo's only script: frame the camera on whatever the model turned out to
-// be, so the scene works for any package rather than for the fox's dimensions.
+// Scene glue: work out what is on screen and hand it to the camera to fit.
+//
+// The camera owns how it is aimed; this owns what is worth aiming at, which is
+// a different question and needs the model, its clip and anything riding a
+// socket. It also carries the screenshot flags, because a still is taken of a
+// scene rather than of a camera.
 //
 // NOT `[Tool]`. It moves the camera, and a tool script moving an owned node
 // marks the scene dirty every time the editor opens it.
@@ -15,20 +19,7 @@ public partial class DemoRig : Node3D
 {
     [Export] public CuboidyModelInstance3D? Model { get; set; }
 
-    [Export] public Camera3D? Camera { get; set; }
-
-    // Degrees around +Y, measured from +Z toward +X. 215 puts the camera off
-    // the model's front-left, which is a three-quarter view of anything
-    // authored facing -Z — the fox is, and so is every model in the reference
-    // repository, but it is an authoring habit rather than a rule the format
-    // states. Re-aim it per model.
-    [Export] public float Yaw { get; set; } = 215f;
-
-    [Export] public float Pitch { get; set; } = 18f;
-
-    // Slack around the model, as a multiplier on its on-screen extent. 1.0 is
-    // an exact fit — the silhouette touches whichever edge it reaches first.
-    [Export] public float Margin { get; set; } = 1.1f;
+    [Export] public ViewerCamera? Camera { get; set; }
 
     private string? _screenshot;
     private int _frames;
@@ -39,44 +30,45 @@ public partial class DemoRig : Node3D
         // verification run is a real windowed run that saves one frame and
         // quits:
         //
-        //     godot -- --screenshot=C:\path\shot.png --at=0.3
+        //     godot -- --screenshot=C:\path\shot.png --at=0.3 --yaw=270 --pitch=0
         //
         // `--at` pauses the clip at a given second, which is what makes two
         // runs comparable: an unpaused capture lands wherever the frame timing
         // put it, and two such stills differ whether or not anything is wrong.
+        // `--yaw` and `--pitch` are how a still gets taken from a stated angle
+        // — `--yaw=270 --pitch=0` is the view `cuboidy-snap` calls `side`.
         foreach (string arg in OS.GetCmdlineUserArgs())
         {
-            const string shot = "--screenshot=";
-            const string at = "--at=";
-
-            if (arg.StartsWith(shot))
+            if (Take(arg, "--screenshot=", out string path)) _screenshot = path;
+            else if (Take(arg, "--at=", out string at) && Number(at, out double seconds))
             {
-                _screenshot = arg.Substring(shot.Length);
-            }
-            else if (arg.StartsWith(at) && Model is not null)
-            {
-                // Invariant, because it is a command-line flag rather than
-                // something a person typed into a form — `--at=0.3` must not
-                // depend on the machine's decimal separator.
-                if (double.TryParse(
-                        arg.Substring(at.Length),
-                        NumberStyles.Float,
-                        CultureInfo.InvariantCulture,
-                        out double seconds))
+                if (Model is not null)
                 {
                     Model.Playing = false;
                     Model.Time = seconds;
                 }
-                else
-                {
-                    GD.PushError($"demo: --at wants a number, got '{arg.Substring(at.Length)}'");
-                }
+            }
+            else if (Take(arg, "--yaw=", out string yaw) && Number(yaw, out double y))
+            {
+                if (Camera is not null) Camera.Yaw = (float)y;
+            }
+            else if (Take(arg, "--pitch=", out string pitch) && Number(pitch, out double p))
+            {
+                if (Camera is not null) Camera.Pitch = (float)p;
             }
         }
 
-        // After `--at`, which decides what `ClipCorners` restores the model to
-        // when it is done sampling.
+        // After the flags, which decide both the angle and the pose
+        // `ClipCorners` restores the model to when it is done sampling.
         FrameModel();
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F })
+        {
+            FrameModel();
+        }
     }
 
     public override void _Process(double delta)
@@ -98,7 +90,7 @@ public partial class DemoRig : Node3D
         GetTree().Quit();
     }
 
-    private void FrameModel()
+    public void FrameModel()
     {
         if (Camera is null) return;
         if (Model?.Model is null)
@@ -107,69 +99,18 @@ public partial class DemoRig : Node3D
             return;
         }
 
-        Vector3 direction =
-            Basis.FromEuler(new Vector3(Mathf.DegToRad(-Pitch), Mathf.DegToRad(Yaw), 0f))
-            * Vector3.Back;
-
-        // The camera's own axes, needed because the fit below is done in them.
-        // `Up` degenerates when the camera is directly overhead, which `Pitch`
-        // is allowed to ask for.
-        Vector3 reference = Mathf.Abs(direction.Dot(Vector3.Up)) > 0.999f
-            ? Vector3.Forward
-            : Vector3.Up;
-        Vector3 right = reference.Cross(direction).Normalized();
-        Vector3 up = direction.Cross(right);
-
-        // Half-angles. Godot's `Fov` is vertical under the default
-        // `KeepHeight` and horizontal under `KeepWidth`, and reading which is
-        // in force costs one branch — guessing costs a model cropped on the
-        // axis nobody tested.
-        Vector2 viewport = GetViewport().GetVisibleRect().Size;
-        float aspect = viewport.Y > 0f ? viewport.X / viewport.Y : 1f;
-        float tan = Mathf.Tan(Mathf.DegToRad(Camera.Fov) * 0.5f);
-        bool keepWidth = Camera.KeepAspect == Camera3D.KeepAspectEnum.Width;
-        float tanH = keepWidth ? tan : tan * aspect;
-        float tanV = keepWidth ? tan / aspect : tan;
-
-        // EVERY model under the rig, not just `Model` — a sword riding a
-        // knight's socket is a second one, and framing only the knight cuts
-        // the blade off at the edge of the picture. `Model` still decides
-        // where the camera AIMS; this decides how far back it stands.
         List<Vector3> corners = ClipCorners();
-
         if (corners.Count == 0)
         {
             GD.PushWarning("demo: the model drew nothing, leaving the camera where it is");
             return;
         }
 
-        // Aim at the middle of the model and fit around it. A corner at
-        // camera-space depth `distance - depth` fits laterally when `lateral <=
-        // (distance - depth) * tan`, so each corner sets a floor of `depth +
-        // lateral / tan`, and the distance is the largest of them.
-        //
-        // The model ends up slightly off-centre, because the near half of it
-        // subtends more of the frame than the far half and the middle of the
-        // model is therefore not the middle of the picture. Correcting that
-        // means aiming and fitting together — each decides the other — and it
-        // buys a demo nothing. `Yaw` is the knob if a particular model frames
-        // badly.
-        Vector3 center = Model.GlobalTransform * Model.VisualBounds().GetCenter();
-        float distance = 0.001f;
-        foreach (Vector3 corner in corners)
-        {
-            Vector3 v = corner - center;
-            float depth = v.Dot(direction);
-            distance = Mathf.Max(distance, depth + Mathf.Abs(v.Dot(right)) * Margin / tanH);
-            distance = Mathf.Max(distance, depth + Mathf.Abs(v.Dot(up)) * Margin / tanV);
-        }
-
-        Camera.GlobalPosition = center + direction * distance;
-        Camera.LookAt(center, reference);
-        // The near plane defaults to 0.05, which z-fights badly once the camera
-        // has backed off far enough to frame a model authored in whole voxels.
-        Camera.Near = Mathf.Max(distance * 0.01f, 0.05f);
-        Camera.Far = distance * 4f;
+        // `Model` decides where the camera AIMS; the corners decide how far
+        // back it stands. The two differ whenever a second model is on screen
+        // — a sword riding a knight's socket — and aiming between them would
+        // put the knight off to one side.
+        Camera.Frame(corners, Model.GlobalTransform * Model.VisualBounds().GetCenter());
     }
 
     // Every corner the clip ever reaches, sampled across its whole duration —
@@ -242,5 +183,31 @@ public partial class DemoRig : Node3D
         }
 
         foreach (Node child in node.GetChildren()) Collect(child, into);
+    }
+
+    private static bool Take(string arg, string flag, out string value)
+    {
+        if (arg.StartsWith(flag))
+        {
+            value = arg.Substring(flag.Length);
+            return true;
+        }
+
+        value = string.Empty;
+        return false;
+    }
+
+    // Invariant, because these are command-line flags rather than something a
+    // person typed into a form — `--at=0.3` must not depend on the machine's
+    // decimal separator.
+    private static bool Number(string text, out double value)
+    {
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+        {
+            return true;
+        }
+
+        GD.PushError($"demo: expected a number, got '{text}'");
+        return false;
     }
 }

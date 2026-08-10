@@ -1,7 +1,8 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://demo/DemoRig.cs" id="1_rig"]
 [ext_resource type="Script" path="res://addons/cuboidy/CuboidyModelInstance3D.cs" id="2_model"]
+[ext_resource type="Script" path="res://demo/ViewerCamera.cs" id="4_cam"]
 [ext_resource type="Script" path="res://demo/SocketFollow.cs" id="3_follow"]
 
 [sub_resource type="Environment" id="Environment_1"]
@@ -22,6 +23,7 @@ environment = SubResource("Environment_1")
 
 [node name="Camera3D" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 20, 70)
+script = ExtResource("4_cam")
 
 [node name="KeyLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.6644, 0, -0.7474, -0.5971, 0.6013, -0.5308, 0.4494, 0.799, 0.3995, 0, 0, 0)
