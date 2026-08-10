@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- One cuboid, isometric. Three flat tones rather than an outline, because
+       a custom class icon is drawn as-is and never tinted, so it has to read
+       against both the dark and the light editor theme on its own. -->
+  <path d="M8 1.5 14.5 5.25 8 9 1.5 5.25Z" fill="#b3bdcc"/>
+  <path d="M1.5 5.25 8 9v6.5L1.5 11.75Z" fill="#6b7686"/>
+  <path d="M14.5 5.25 8 9v6.5l6.5-3.75Z" fill="#8b96a6"/>
+</svg>

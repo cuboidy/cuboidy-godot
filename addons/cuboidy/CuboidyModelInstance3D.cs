@@ -14,6 +14,7 @@ namespace CuboidyGodot;
 
 [Tool]
 [GlobalClass]
+[Icon("res://addons/cuboidy/CuboidyModelInstance3D.svg")]
 public partial class CuboidyModelInstance3D : Node3D
 {
     private string _modelPath = string.Empty;
