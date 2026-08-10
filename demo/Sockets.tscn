@@ -1,8 +1,9 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://demo/DemoRig.cs" id="1_rig"]
 [ext_resource type="Script" path="res://addons/cuboidy/CuboidyModelInstance3D.cs" id="2_model"]
 [ext_resource type="Script" path="res://demo/ViewerCamera.cs" id="4_cam"]
+[ext_resource type="Script" path="res://demo/ViewerGrid.cs" id="6_grid"]
 [ext_resource type="Script" path="res://demo/SocketFollow.cs" id="3_follow"]
 
 [sub_resource type="Environment" id="Environment_1"]
@@ -13,10 +14,11 @@ ambient_light_color = Color(0.45, 0.5, 0.62, 1)
 ambient_light_energy = 0.55
 tonemap_mode = 2
 
-[node name="Sockets" type="Node3D" node_paths=PackedStringArray("Model", "Camera")]
+[node name="Sockets" type="Node3D" node_paths=PackedStringArray("Model", "Camera", "Grid")]
 script = ExtResource("1_rig")
 Model = NodePath("Knight")
 Camera = NodePath("Camera3D")
+Grid = NodePath("Grid")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_1")
@@ -50,3 +52,7 @@ script = ExtResource("3_follow")
 Host = NodePath("../Knight")
 Guest = NodePath("../Sword")
 SocketName = "weapon"
+
+[node name="Grid" type="MeshInstance3D" parent="." node_paths=PackedStringArray("Model")]
+script = ExtResource("6_grid")
+Model = NodePath("../Knight")

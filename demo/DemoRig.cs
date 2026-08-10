@@ -21,6 +21,8 @@ public partial class DemoRig : Node3D
 
     [Export] public ViewerCamera? Camera { get; set; }
 
+    [Export] public ViewerGrid? Grid { get; set; }
+
     private string? _screenshot;
     private int _frames;
 
@@ -71,6 +73,7 @@ public partial class DemoRig : Node3D
         {
             case Key.F: FrameModel(); break;
             case Key.Space when Model is not null: Model.Playing = !Model.Playing; break;
+            case Key.G when Grid is not null: Grid.Visible = !Grid.Visible; break;
         }
     }
 
@@ -95,6 +98,13 @@ public partial class DemoRig : Node3D
 
     public void FrameModel()
     {
+        // The grid is sized from the model, so every reason to re-fit the
+        // camera — loaded, model swapped, clip swapped, `F` — is a reason to
+        // re-size the grid. Before the fit, and harmlessly: `Collect` gathers
+        // corners from `CuboidyModelInstance3D` only, so the grid never drags
+        // the camera out to frame its own edges.
+        Grid?.Rebuild();
+
         if (Camera is null) return;
         if (Model?.Model is null)
         {

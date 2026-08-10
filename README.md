@@ -37,9 +37,15 @@ the web export are out of range, which is the trade the C# library's plan
 document records and accepts.
 
 Drag to turn the model, wheel to zoom, right- or middle-drag to pan, `F` to
-re-fit the camera to whatever is on screen, `Space` to play or pause. The
-sidebar picks the model and the clip and scrubs the time; its model list is
-read off `demo/models/`, so a package dropped in there turns up in it.
+re-fit the camera to whatever is on screen, `Space` to play or pause, `G` for
+the ground grid. The sidebar picks the model and the clip and scrubs the time;
+its model list is read off `demo/models/`, so a package dropped in there turns
+up in it.
+
+The grid sits on `y = 0` — the plane a package is authored against, so a koi
+that swims above it and a knight that stands on it are each saying something —
+and its squares are a whole number of voxels, chosen per model so that a
+nine-voxel orrery and a sixty-six-voxel windmill both get a readable one.
 
 The demo also renders one frame and quits, which is how a change to either
 conversion below gets checked against a picture rather than against a feeling:

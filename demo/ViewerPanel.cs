@@ -32,6 +32,7 @@ public partial class ViewerPanel : CanvasLayer
     private readonly Button _play = new();
     private readonly HSlider _speed = new();
     private readonly HSlider _time = new();
+    private readonly CheckButton _grid = new() { Text = "Grid" };
     private readonly Label _info = new();
     private MarginContainer _frame = null!;
     private bool _scrubbing;
@@ -47,6 +48,9 @@ public partial class ViewerPanel : CanvasLayer
     public override void _Process(double delta)
     {
         Measure();
+        // `G` toggles the same thing, so the button follows the grid rather
+        // than the grid following the button.
+        if (Rig?.Grid is not null) _grid.SetPressedNoSignal(Rig.Grid.Visible);
         if (Model is null) return;
 
         _play.Text = Model.Playing ? "Pause" : "Play";
@@ -134,13 +138,15 @@ public partial class ViewerPanel : CanvasLayer
         scrub.AddChild(_time);
         column.AddChild(scrub);
 
+        column.AddChild(_grid);
+
         _info.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         column.AddChild(_info);
 
         column.AddChild(new Control { SizeFlagsVertical = Control.SizeFlags.ExpandFill });
         column.AddChild(new Label
         {
-            Text = "drag  turn\nwheel  zoom\nright-drag  pan\nF  fit\nSpace  play",
+            Text = "drag  turn\nwheel  zoom\nright-drag  pan\nF  fit\nSpace  play\nG  grid",
             Modulate = new Color(1, 1, 1, 0.5f),
         });
 
@@ -151,6 +157,7 @@ public partial class ViewerPanel : CanvasLayer
         _time.ValueChanged += value => { if (Model is not null) Model.Time = value; };
         _time.DragStarted += () => _scrubbing = true;
         _time.DragEnded += _ => _scrubbing = false;
+        _grid.Toggled += on => { if (Rig?.Grid is not null) Rig.Grid.Visible = on; };
     }
 
     private static Control Row(string label, Control control)
