@@ -37,9 +37,14 @@ public partial class ViewerCamera : Camera3D
     [Export] public float ZoomStep { get; set; } = 1.12f;
 
     // Pixels along the left edge that something else is drawn over — the
-    // control panel. `Frame` reserves them, so a model is fitted into the part
-    // of the window it can actually be seen in rather than into the middle of
-    // one with a panel sitting on top of its head.
+    // control panel.
+    //
+    // `Frame` reserves this much on BOTH sides. Reserving it only on the left
+    // and sliding the picture over would fit the model into more of the window,
+    // and it moves the vanishing point off the centre of the screen with it:
+    // the vanishing point IS where the view axis lands, so anything that moves
+    // the image moves it too. Keeping the frustum symmetric keeps the axis in
+    // the middle of the window, and the price is the unused strip on the right.
     [Export] public float LeftInset { get; set; }
 
     private Vector3 _target;
@@ -100,7 +105,8 @@ public partial class ViewerCamera : Camera3D
 
         Vector2 viewport = GetViewport().GetVisibleRect().Size;
         float width = Mathf.Max(viewport.X, 1f);
-        float visible = Mathf.Clamp((width - LeftInset) / width, 0.05f, 1f);
+        // Twice, one for each side — see `LeftInset`.
+        float visible = Mathf.Clamp((width - (2f * LeftInset)) / width, 0.05f, 1f);
 
         // A corner at camera-space depth `distance - depth` fits laterally when
         // `lateral <= (distance - depth) * tan`, so each corner sets a floor of
@@ -167,35 +173,11 @@ public partial class ViewerCamera : Camera3D
         // and one zoomed into from close enough that a fixed far plane cuts the
         // back off. `_extent` is what keeps the far plane behind the model
         // rather than behind the point it is aimed at.
-        float near = Mathf.Max(_distance * 0.005f, 0.01f);
-        float far = _distance + (_extent * 4f) + 1f;
-        (float tanH, float tanV) = Tangents();
-
-        if (LeftInset <= 0f)
-        {
-            SetPerspective(Fov, near, far);
-            return;
-        }
-
-        // A LENS SHIFT, not a step sideways.
-        //
-        // Moving the eye sideways would be the obvious way to slide the model
-        // clear of the panel, and it is wrong: in a perspective projection that
-        // is not a translation of the picture. Only points at the target's
-        // depth move rigidly; everything nearer or further shears, so looking
-        // straight down at a model from a viewpoint ten units to its side shows
-        // the model's SIDES. It stops being a top view while still pointing
-        // straight down, which is exactly what it looked like.
-        //
-        // An off-centre frustum moves the image rectangle instead. The eye does
-        // not move, the view direction does not move, and a top view stays one.
-        Vector2 viewport = GetViewport().GetVisibleRect().Size;
-        float width = Mathf.Max(viewport.X, 1f);
-        // Frustum extents are measured at the NEAR plane, and `size` is the
-        // vertical one under the default `KeepHeight`. Negative x moves the
-        // window left, which moves the picture right.
-        float shift = -(LeftInset * 0.5f / width) * (2f * near * tanH);
-        SetFrustum(2f * near * tanV, new Vector2(shift, 0f), near, far);
+        // A plain, symmetric perspective. The view axis therefore lands on the
+        // middle of the window, which is where the vanishing point belongs;
+        // `Frame` is what keeps the model clear of the panel, by reserving the
+        // panel's width on both sides rather than by moving the picture.
+        SetPerspective(Fov, Mathf.Max(_distance * 0.005f, 0.01f), _distance + (_extent * 4f) + 1f);
     }
 
     // The camera's orientation, straight from the two angles. Its columns are
