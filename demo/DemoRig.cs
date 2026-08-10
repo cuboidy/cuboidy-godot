@@ -5,6 +5,7 @@
 // marks the scene dirty every time the editor opens it.
 
 using System.Collections.Generic;
+using System.Globalization;
 using Godot;
 
 namespace CuboidyGodot.Demo;
@@ -33,16 +34,50 @@ public partial class DemoRig : Node3D
 
     public override void _Ready()
     {
-        FrameModel();
-
         // `godot --headless` is no use here — the point is the pixels — so a
         // verification run is a real windowed run that saves one frame and
-        // quits: `godot -- --screenshot=C:\path\shot.png`.
+        // quits:
+        //
+        //     godot -- --screenshot=C:\path\shot.png --at=0.3
+        //
+        // `--at` pauses the clip at a given second, which is what makes two
+        // runs comparable: an unpaused capture lands wherever the frame timing
+        // put it, and two such stills differ whether or not anything is wrong.
         foreach (string arg in OS.GetCmdlineUserArgs())
         {
-            const string flag = "--screenshot=";
-            if (arg.StartsWith(flag)) _screenshot = arg.Substring(flag.Length);
+            const string shot = "--screenshot=";
+            const string at = "--at=";
+
+            if (arg.StartsWith(shot))
+            {
+                _screenshot = arg.Substring(shot.Length);
+            }
+            else if (arg.StartsWith(at) && Model is not null)
+            {
+                // Invariant, because it is a command-line flag rather than
+                // something a person typed into a form — `--at=0.3` must not
+                // depend on the machine's decimal separator.
+                if (double.TryParse(
+                        arg.Substring(at.Length),
+                        NumberStyles.Float,
+                        CultureInfo.InvariantCulture,
+                        out double seconds))
+                {
+                    Model.Playing = false;
+                    Model.Time = seconds;
+                }
+                else
+                {
+                    GD.PushError($"demo: --at wants a number, got '{arg.Substring(at.Length)}'");
+                }
+            }
         }
+
+        // After `--at`, so the framing is fitted to the pose that will be
+        // captured. The clip moves the model only a little — the fox's body
+        // travels a quarter of a voxel — so `Margin` absorbs the rest of it
+        // while the clip plays.
+        FrameModel();
     }
 
     public override void _Process(double delta)
@@ -57,7 +92,10 @@ public partial class DemoRig : Node3D
         Image image = GetViewport().GetTexture().GetImage();
         Error error = image.SavePng(_screenshot);
         if (error != Error.Ok) GD.PushError($"screenshot failed: {error}");
-        else GD.Print($"screenshot: {_screenshot}");
+        // The time is in the line because a still cannot show whether the clip
+        // was advancing: two runs of a paused model and two runs of a playing
+        // one look equally different once the camera has refitted to the pose.
+        else GD.Print($"screenshot: {_screenshot} (clip time {Model?.Time ?? 0:F3}s)");
         GetTree().Quit();
     }
 

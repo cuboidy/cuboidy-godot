@@ -35,3 +35,4 @@ light_energy = 0.35
 script = ExtResource("2_model")
 ModelPath = "res://demo/models/fox"
 VoxelSize = 1.0
+Clip = "trot"

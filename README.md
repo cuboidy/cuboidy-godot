@@ -34,15 +34,24 @@ Being C#, this addon reaches Godot's .NET build only. The standard build and
 the web export are out of range, which is the trade the C# library's plan
 document records and accepts.
 
+The demo also renders one frame and quits, which is how a change to either
+conversion below gets checked against a picture rather than against a feeling:
+
+```sh
+godot --path . --resolution 1280x800 -- --screenshot=shot.png --at=0.3
+```
+
+`--at` pauses the clip at a given second. Without it the capture lands wherever
+frame timing put it, and two such stills differ whether or not anything broke.
+
 ## Status
 
-Rendering works: a package loads, every resolved part becomes a
-`MeshInstance3D`, and the rest pose places them.
+Drawing and animation both work. A package loads, every resolved part becomes
+a `MeshInstance3D`, and `Clip` / `Time` / `Playing` / `Speed` on the node play
+a §6.3 clip — in the editor viewport too, since the node is `[Tool]`.
 
 Not yet here, in the order it is wanted:
 
-- **Animation.** `CuboidyModelInstance3D.ApplyPose` already takes the poses
-  `CuboidyModel.Pose(clip, seconds)` hands back; nothing calls it per frame yet.
 - **An `EditorImportPlugin`.** Until it exists, a model is read through
   `System.IO` from a globalized `res://` path, which holds in the editor and in
   a debug run and stops holding the moment the model is inside an exported

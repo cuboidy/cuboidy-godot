@@ -4,6 +4,7 @@
 // `plugin.cfg` here yet. One arrives with the `EditorImportPlugin`, which is
 // the first thing in this addon that an EditorPlugin actually has to register.
 
+using System;
 using System.Collections.Generic;
 using Godot;
 using Cub = Cuboidy;
@@ -17,6 +18,9 @@ public partial class CuboidyModelInstance3D : Node3D
 {
     private string _modelPath = string.Empty;
     private float _voxelSize = 1f;
+    private string _clip = string.Empty;
+    private double _time;
+    private string? _missingClip;
     private Node3D? _rig;
     private readonly Dictionary<string, MeshInstance3D> _parts = new();
 
@@ -47,12 +51,84 @@ public partial class CuboidyModelInstance3D : Node3D
         }
     }
 
+    // Which §6.3 clip is playing. Empty is the rest pose — the library treats
+    // "no poses" as rest everywhere, so this is not a special case here.
+    //
+    // `_ValidateProperty` below turns it into a dropdown of the loaded model's
+    // own clips, so the name never has to be typed from memory.
+    [Export]
+    public string Clip
+    {
+        get => _clip;
+        set
+        {
+            _clip = value;
+            _missingClip = null;
+            _time = 0;
+            Repose();
+        }
+    }
+
+    [Export] public bool Playing { get; set; } = true;
+
+    [Export] public float Speed { get; set; } = 1f;
+
+    // Seconds into the clip. Settable, and setting it re-poses immediately, so
+    // scrubbing works whether or not the clip is playing.
+    [Export]
+    public double Time
+    {
+        get => _time;
+        set
+        {
+            _time = value;
+            Repose();
+        }
+    }
+
     // Null until a package has loaded. Exposed because a caller that wants
-    // `Pose`, `Clips` or `PublishedSocketFrame` needs the model itself — this
-    // node is a renderer, not a wrapper around the whole library.
+    // `PublishedSocketFrame`, or to drive the pose itself, needs the model —
+    // this node is a renderer, not a wrapper around the whole library.
     public CubRt.CuboidyModel? Model { get; private set; }
 
     public override void _Ready() => Rebuild();
+
+    // Runs in the editor too, because `[Tool]`. A model that only moves once
+    // the game is running is a model you cannot judge while authoring a scene
+    // with it, and the generated nodes carry no `Owner`, so animating them
+    // never marks the scene dirty.
+    public override void _Process(double delta)
+    {
+        if (!Playing || Model is null || _clip.Length == 0) return;
+
+        double time = _time + delta * Speed;
+
+        // §6.7 already handles a time outside the clip — a looping clip wraps,
+        // a held one holds — so this is not about correctness. It is about not
+        // handing `SampleAnimation` a double that has been growing since the
+        // editor opened, which loses the resolution the wrap needs.
+        if (Model.Clips.TryGetValue(_clip, out Cub.InlineAnimation? animation)
+            && animation.Loop
+            && animation.Duration > 0)
+        {
+            time -= Math.Floor(time / animation.Duration) * animation.Duration;
+        }
+
+        Time = time;
+    }
+
+    // Offer the model's own clips as a dropdown rather than a text field.
+    public override void _ValidateProperty(Godot.Collections.Dictionary property)
+    {
+        if (Model is null || Model.Clips.Count == 0) return;
+        if ((StringName)property["name"] != PropertyName.Clip) return;
+
+        property["hint"] = (int)PropertyHint.Enum;
+        // The leading comma is an empty first option. An enum with no way back
+        // to "" would strand the node in an animation, since rest is the
+        // absence of a clip rather than a clip of its own.
+        property["hint_string"] = "," + string.Join(",", Model.Clips.Keys);
+    }
 
     public void Rebuild()
     {
@@ -106,7 +182,42 @@ public partial class CuboidyModelInstance3D : Node3D
             _parts[placement.Name] = instance;
         }
 
-        ApplyPose(null);
+        Repose();
+        // The `Clip` dropdown is built from the clips this model turned out to
+        // have, so the inspector has to be told they changed.
+        NotifyPropertyListChanged();
+    }
+
+    // Sample `Clip` at `Time` and place the parts. An unset clip is rest, and
+    // so is a clip this model does not have — with one complaint, not one per
+    // frame, since `_Process` arrives here sixty times a second.
+    private void Repose()
+    {
+        if (Model is null) return;
+
+        if (_clip.Length == 0)
+        {
+            ApplyPose(null);
+            return;
+        }
+
+        if (!Model.TryPose(_clip, _time, out Cub.OrderedMap<CubRt.Pose> poses))
+        {
+            if (_missingClip != _clip)
+            {
+                _missingClip = _clip;
+                GD.PushWarning(
+                    $"cuboidy: {_modelPath}: no animation '{_clip}'" +
+                    (Model.Clips.Count == 0
+                        ? " (the model has none)"
+                        : $" (has: {string.Join(", ", Model.Clips.Keys)})"));
+            }
+
+            ApplyPose(null);
+            return;
+        }
+
+        ApplyPose(poses);
     }
 
     // Null is the rest pose — the library treats "no poses" as rest
