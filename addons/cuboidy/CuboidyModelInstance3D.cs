@@ -265,7 +265,7 @@ public partial class CuboidyModelInstance3D : Node3D
         foreach (CubRt.Placement placement in Model.Placements(poses))
         {
             if (!_parts.TryGetValue(placement.Name, out MeshInstance3D? instance)) continue;
-            instance.Transform = TransformOf(placement);
+            instance.Transform = CuboidyTransforms.Of(placement);
             // §6.5 visibility. Cheap to honour and invisible when it is
             // missing, which is exactly the kind of thing a port drops.
             instance.Visible = placement.Visible;
@@ -282,7 +282,7 @@ public partial class CuboidyModelInstance3D : Node3D
         {
             if (_sockets.TryGetValue(entry.Key, out Node3D? socket))
             {
-                socket.Transform = SocketTransform(entry.Value);
+                socket.Transform = CuboidyTransforms.OfSocket(entry.Value, _voxelSize);
             }
         }
     }
@@ -294,17 +294,6 @@ public partial class CuboidyModelInstance3D : Node3D
         _sockets.TryGetValue(publishedName, out Node3D? socket) ? socket : null;
 
     public IReadOnlyCollection<string> SocketNames => _sockets.Keys;
-
-    // §7.8: position and orientation, and NO scale. `VoxelSize` converts where
-    // the socket is; it must not reach whatever is attached to it.
-    private Transform3D SocketTransform(CubRt.Frame frame)
-    {
-        var rotation = new Basis(new Quaternion(
-            (float)frame.Quat.X, (float)frame.Quat.Y, (float)frame.Quat.Z, (float)frame.Quat.W));
-        var position = new Vector3(
-            (float)frame.Pos.X, (float)frame.Pos.Y, (float)frame.Pos.Z);
-        return new Transform3D(rotation, position * _voxelSize);
-    }
 
     // The eight corners of every drawn part's box, in this node's own space —
     // corners rather than boxes, and per part rather than merged.
@@ -356,36 +345,6 @@ public partial class CuboidyModelInstance3D : Node3D
         var box = new Aabb(corners[0], Vector3.Zero);
         for (int i = 1; i < corners.Count; i++) box = box.Expand(corners[i]);
         return box;
-    }
-
-    // SPEC §7.7, as one transform. A part-local point v lands at
-    //
-    //     world.Pos + rotate(world.Quat, (v - pivot) * scale)
-    //
-    // which is `basis * v + (world.Pos - basis * pivot)` with `basis = R * S`.
-    //
-    // The scale multiplies BEFORE the rotation, on the pivot-relative offset,
-    // so it is post-multiplied into the basis rather than set on the node's
-    // `Scale`. And it stays on this part: §7.7 says scale does not propagate
-    // to children, which the flat rig already guarantees.
-    private static Transform3D TransformOf(CubRt.Placement placement)
-    {
-        CubRt.Quat q = placement.World.Quat;
-        // (x, y, z, w) on both sides — the library keeps the SPEC's component
-        // order precisely so this needs no rearranging.
-        var rotation = new Basis(new Quaternion((float)q.X, (float)q.Y, (float)q.Z, (float)q.W));
-        var scale = new Vector3(
-            (float)placement.Scale.X, (float)placement.Scale.Y, (float)placement.Scale.Z);
-        Basis basis = rotation * Basis.FromScale(scale);
-
-        var pivot = new Vector3(
-            (float)placement.Pivot.X, (float)placement.Pivot.Y, (float)placement.Pivot.Z);
-        var position = new Vector3(
-            (float)placement.World.Pos.X,
-            (float)placement.World.Pos.Y,
-            (float)placement.World.Pos.Z);
-
-        return new Transform3D(basis, position - basis * pivot);
     }
 
     private void Clear()
