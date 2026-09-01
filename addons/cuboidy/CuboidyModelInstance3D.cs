@@ -98,6 +98,15 @@ public partial class CuboidyModelInstance3D : Node3D
     // this node is a renderer, not a wrapper around the whole library.
     public CubRt.CuboidyModel? Model { get; private set; }
 
+    // The drawn parts by name, rebuilt with the model. Exposed for a consumer
+    // that has to reach the instances themselves — a game whose world is lit by
+    // its own shader has to hang a `MaterialOverride` on each one, and the
+    // palette materials this addon resolves are no use to it. Read-only because
+    // the set is the package's to decide: `Rebuild` fills it and `Clear` empties
+    // it, and a caller adding to it would be adding a part the model does not
+    // have.
+    public IReadOnlyDictionary<string, MeshInstance3D> Parts => _parts;
+
     public override void _Ready() => Rebuild();
 
     // Runs in the editor too, because `[Tool]`. A model that only moves once
@@ -147,35 +156,18 @@ public partial class CuboidyModelInstance3D : Node3D
         _missingClip = null;
         if (string.IsNullOrEmpty(_modelPath)) return;
 
-        // Through `CuboidyPackageReader`, not `CuboidyModel.Load`: the
-        // library's own loader reads with `System.IO`, which cannot see inside
-        // an exported `.pck`. The reader walks the same sequence over Godot's
-        // `FileAccess`, so this path may be `res://`, `user://` or an absolute
-        // one, and it keeps working after export.
-        Cub.Result<CubRt.CuboidyModel> loaded = CuboidyPackageReader.LoadModel(_modelPath);
-        if (!loaded.Ok)
-        {
-            GD.PushError($"cuboidy: cannot load '{_modelPath}': [{loaded.Code}] {loaded.Message}");
-            return;
-        }
+        // Through `CuboidyModelCache`, which reads a package once and meshes it
+        // once however many nodes draw it -- and which reads through
+        // `CuboidyPackageReader` rather than `CuboidyModel.Load`, because the
+        // library's own loader uses `System.IO` and cannot see inside an
+        // exported `.pck`. The diagnostics a package carries are reported from
+        // there too, on the read that produced them, so twenty bodies do not
+        // repeat one package's complaints twenty times.
+        CuboidyModelCache.Entry? package = CuboidyModelCache.Get(_modelPath);
+        if (package is null) return;
 
-        CubRt.CuboidyModel model = loaded.Value;
+        CubRt.CuboidyModel model = package.Model;
         Model = model;
-
-        // `Load` fails only on the MANIFEST. Everything it referenced and
-        // could not read comes back here, and a part with no shape is simply
-        // absent from `Placements` — so without this the model would draw
-        // short and say nothing about it.
-        foreach (Cub.ProjectDiagnostic diagnostic in model.Project.Diagnostics)
-        {
-            GD.PushWarning($"cuboidy: {_modelPath}: {diagnostic}");
-        }
-
-        foreach (Cub.UnresolvedPart unresolved in model.Project.Unresolved)
-        {
-            GD.PushWarning(
-                $"cuboidy: {_modelPath}: part '{unresolved.Name}' has no shape: {unresolved.Message}");
-        }
 
         // The rig is FLAT: `Placements` already returns WORLD transforms, so
         // nesting the parts the way the manifest nests them would apply every
@@ -183,15 +175,11 @@ public partial class CuboidyModelInstance3D : Node3D
         _rig = new Node3D { Name = "Rig", Scale = Vector3.One * _voxelSize };
         AddChild(_rig);
 
-        foreach (CubRt.Placement placement in model.Placements())
+        foreach (KeyValuePair<string, ArrayMesh> part in package.Meshes)
         {
-            var instance = new MeshInstance3D
-            {
-                Name = placement.Name,
-                Mesh = CuboidyMeshBuilder.Build(model.BuildMesh(placement.Name)),
-            };
+            var instance = new MeshInstance3D { Name = part.Key, Mesh = part.Value };
             _rig.AddChild(instance);
-            _parts[placement.Name] = instance;
+            _parts[part.Key] = instance;
         }
 
         // §6.12 sockets, one `Node3D` each under the PUBLISHED name — the only
