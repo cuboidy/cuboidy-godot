@@ -26,6 +26,12 @@ public partial class CuboidyModelInstance3D : Node3D
     private Node3D? _socketRoot;
     private readonly Dictionary<string, MeshInstance3D> _parts = new();
     private readonly Dictionary<string, Node3D> _sockets = new();
+    // What the last pose placed, kept and refilled by every pose rather than
+    // handed back new: `ApplyPose` runs every frame, and the library writes
+    // the placements and the published socket frames into lists the caller
+    // keeps.
+    private readonly List<CubRt.Placement> _placements = new();
+    private readonly List<KeyValuePair<string, CubRt.Frame>> _socketFrames = new();
 
     // A package is a DIRECTORY — the one holding `cuboidy.json` (SPEC §3) —
     // not a file, so the inspector offers a folder picker.
@@ -250,7 +256,11 @@ public partial class CuboidyModelInstance3D : Node3D
     {
         if (Model is null) return;
 
-        foreach (CubRt.Placement placement in Model.Placements(poses))
+        // ONE walk down the rig for the parts and the sockets both, into the
+        // lists this node keeps, so a pose allocates nothing. A model that
+        // publishes no socket is not asked for socket frames at all.
+        Model.Placements(poses, _placements, _sockets.Count > 0 ? _socketFrames : null);
+        foreach (CubRt.Placement placement in _placements)
         {
             if (!_parts.TryGetValue(placement.Name, out MeshInstance3D? instance)) continue;
             instance.Transform = CuboidyTransforms.Of(placement);
@@ -259,14 +269,8 @@ public partial class CuboidyModelInstance3D : Node3D
             instance.Visible = placement.Visible;
         }
 
-        // A second rig walk, and only for a model that publishes something:
-        // `SocketFrames` returns empty before computing anything when the
-        // manifest declares no sockets, so the common case pays nothing. The
-        // walk could be shared with `Placements` by assembling the placements
-        // here instead — which is precisely the pivot/scale/visible assembly
-        // `Placements` exists to keep callers from getting wrong.
         if (_sockets.Count == 0) return;
-        foreach (KeyValuePair<string, CubRt.Frame> entry in Model.SocketFrames(poses))
+        foreach (KeyValuePair<string, CubRt.Frame> entry in _socketFrames)
         {
             if (_sockets.TryGetValue(entry.Key, out Node3D? socket))
             {
@@ -340,6 +344,8 @@ public partial class CuboidyModelInstance3D : Node3D
         Model = null;
         _parts.Clear();
         _sockets.Clear();
+        _placements.Clear();
+        _socketFrames.Clear();
 
         // Removed before they are freed, so a rebuild in the same frame does
         // not briefly have two rigs — `QueueFree` alone runs at the end of it.
