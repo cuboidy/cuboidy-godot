@@ -1,7 +1,14 @@
 # cuboidy-godot
 
-A Godot 4 addon for the [Cuboidy](https://github.com/) voxel model format, and
-a demo project that exercises it.
+A Godot 4 addon for the [Cuboidy](https://github.com/cuboidy/cuboidy) voxel
+model format, and a demo project that exercises it.
+
+**The addon is not developed here.** Its source is `godot/addons/cuboidy/` in
+the cuboidy repository, with its tests; `addons/cuboidy/` and `demo/models/`
+here are written from it by `python godot/publish.py` there, one way, and are
+not edited in this repository. A fix to the addon goes to cuboidy and is
+published; this repository is the demo, and what the Godot Asset Library
+takes (it wants `addons/` at a repository root).
 
 ```
 addons/cuboidy/     the addon. Depends on the `Cuboidy` C# library, nothing else

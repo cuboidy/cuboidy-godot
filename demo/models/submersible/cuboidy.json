@@ -1,6 +1,6 @@
 {
   "name": "submersible",
-  "version": "0.9",
+  "version": "0.12",
   "geometry": ["hull.json", "bow.json", "stern.json"],
   "parts": [
     { "name": "hull", "position": [0, 8, 0] },

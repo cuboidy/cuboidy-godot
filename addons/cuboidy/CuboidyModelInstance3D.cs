@@ -18,18 +18,23 @@ namespace CuboidyGodot;
 public partial class CuboidyModelInstance3D : Node3D
 {
     private string _modelPath = string.Empty;
+    private string _onlyPart = string.Empty;
     private float _voxelSize = 1f;
     private string _clip = string.Empty;
     private double _time;
     private string? _missingClip;
     private Node3D? _rig;
     private Node3D? _socketRoot;
+    private Node3D? _frameRoot;
     private readonly Dictionary<string, MeshInstance3D> _parts = new();
     private readonly Dictionary<string, Node3D> _sockets = new();
-    // What the last pose placed, kept and refilled by every pose rather than
-    // handed back new: `ApplyPose` runs every frame, and the library writes
-    // the placements and the published socket frames into lists the caller
-    // keeps.
+    private readonly Dictionary<string, Node3D> _frames = new();
+    private readonly HashSet<string> _hidden = new();
+    // The last pose's placements, so a part frame asked for between two
+    // poses starts where its part is — see `PartFrame`. Kept and refilled by
+    // every pose rather than handed back new, and the published socket frames
+    // beside them: `ApplyPose` runs every frame, and the library writes both
+    // into lists the caller keeps.
     private readonly List<CubRt.Placement> _placements = new();
     private readonly List<KeyValuePair<string, CubRt.Frame>> _socketFrames = new();
 
@@ -42,6 +47,31 @@ public partial class CuboidyModelInstance3D : Node3D
         set
         {
             _modelPath = value;
+            if (IsNodeReady()) Rebuild();
+        }
+    }
+
+    // The one part of the package this instance draws, and the only one it
+    // builds; empty for every part the package has.
+    //
+    // For a guest that hangs ONE piece of a package on another model's part
+    // and has no use for the rest. Hiding the rest (`SetHiddenParts`) still
+    // builds them, and a hidden part is still an instance of the renderer's:
+    // one whose material declares a per-instance uniform holds a block of the
+    // renderer's single instance-uniform buffer whether or not it is drawn
+    // (in Godot 4.7, 16 of the 65536 slots
+    // `rendering/limits/global_shader_variables/buffer_size` gives by default).
+    // Thirteen pieces of one package hung that way, each hiding the other
+    // twelve, are 169 instances, 156 of them never drawn.
+    //
+    // Set before `ModelPath`, or the parts are built again.
+    [Export]
+    public string OnlyPart
+    {
+        get => _onlyPart;
+        set
+        {
+            _onlyPart = value ?? string.Empty;
             if (IsNodeReady()) Rebuild();
         }
     }
@@ -108,10 +138,38 @@ public partial class CuboidyModelInstance3D : Node3D
     // that has to reach the instances themselves — a game whose world is lit by
     // its own shader has to hang a `MaterialOverride` on each one, and the
     // palette materials this addon resolves are no use to it. Read-only because
-    // the set is the package's to decide: `Rebuild` fills it and `Clear` empties
-    // it, and a caller adding to it would be adding a part the model does not
-    // have.
+    // the set is the package's to decide: `Rebuild` fills it -- with the one
+    // part `OnlyPart` names, when it names one -- and `Clear` empties it, and a
+    // caller adding to it would be adding a part the model does not have.
     public IReadOnlyDictionary<string, MeshInstance3D> Parts => _parts;
+
+    // Parts this INSTANCE does not draw, whatever the pose says.
+    //
+    // The format has no rest-pose visibility -- `visible` is a keyframe field (SPEC 6.5) -- so a
+    // package holding several hairs draws all of them at once and there is nowhere in the file to
+    // say otherwise. Choosing between them is therefore the consumer's, and this is where the
+    // choice is kept so that the next `ApplyPose` cannot undo it: visibility is written on every
+    // pose, sixty times a second, and a caller setting `Visible` on the instances directly would
+    // be overwritten before the frame was out.
+    //
+    // Per instance and not per package: two bodies from one package wear different hair, and the
+    // meshes under them are shared.
+    public void SetHiddenParts(IEnumerable<string>? names)
+    {
+        _hidden.Clear();
+        if (names is not null)
+        {
+            foreach (string name in names) _hidden.Add(name);
+        }
+
+        // Applied now as well as on the next pose, because a still model may never pose again.
+        foreach (KeyValuePair<string, MeshInstance3D> part in _parts)
+        {
+            if (_hidden.Contains(part.Key)) part.Value.Visible = false;
+        }
+
+        Repose();
+    }
 
     public override void _Ready() => Rebuild();
 
@@ -183,6 +241,7 @@ public partial class CuboidyModelInstance3D : Node3D
 
         foreach (KeyValuePair<string, ArrayMesh> part in package.Meshes)
         {
+            if (_onlyPart.Length > 0 && part.Key != _onlyPart) continue;
             var instance = new MeshInstance3D { Name = part.Key, Mesh = part.Value };
             _rig.AddChild(instance);
             _parts[part.Key] = instance;
@@ -264,9 +323,15 @@ public partial class CuboidyModelInstance3D : Node3D
         {
             if (!_parts.TryGetValue(placement.Name, out MeshInstance3D? instance)) continue;
             instance.Transform = CuboidyTransforms.Of(placement);
-            // §6.5 visibility. Cheap to honour and invisible when it is
-            // missing, which is exactly the kind of thing a port drops.
-            instance.Visible = placement.Visible;
+            // §6.5 visibility, and the consumer's own mask over it. The mask only ever takes
+            // away: a part the clip has hidden stays hidden whether or not it was chosen.
+            instance.Visible = placement.Visible && !_hidden.Contains(placement.Name);
+            // A part frame somebody asked for rides the placement just computed, so it costs
+            // no walk of its own.
+            if (_frames.Count > 0 && _frames.TryGetValue(placement.Name, out Node3D? frame))
+            {
+                PlaceFrame(frame, placement);
+            }
         }
 
         if (_sockets.Count == 0) return;
@@ -274,7 +339,7 @@ public partial class CuboidyModelInstance3D : Node3D
         {
             if (_sockets.TryGetValue(entry.Key, out Node3D? socket))
             {
-                socket.Transform = CuboidyTransforms.OfSocket(entry.Value, _voxelSize);
+                socket.Transform = CuboidyTransforms.OfFrame(entry.Value, _voxelSize);
             }
         }
     }
@@ -286,6 +351,59 @@ public partial class CuboidyModelInstance3D : Node3D
         _sockets.TryGetValue(publishedName, out Node3D? socket) ? socket : null;
 
     public IReadOnlyCollection<string> SocketNames => _sockets.Keys;
+
+    // The node a guest attaches to when it hangs on a PART itself rather than
+    // on a socket: origin on the part's pivot, the part's orientation, no
+    // scale, and shown while the pose shows the part (`PlaceFrame`). That is
+    // the frame a socket declared on the pivot with no turn of
+    // its own would give (§7.8), so a package needs no such socket for it —
+    // the pivot already says where the joint is. `@cuboidy/three` offers the
+    // same frame as `partObjects`. Null for a part this model does not draw.
+    //
+    // Made on first ask and kept until the model changes, so a model nobody
+    // hangs anything on pays nothing: one node per part asked for, placed on
+    // every pose from the placement `ApplyPose` already computed. Beside the
+    // sockets and not under the rig, for their reason: a guest must not
+    // inherit `VoxelSize`.
+    public Node3D? PartFrame(string part)
+    {
+        if (_frames.TryGetValue(part, out Node3D? frame)) return frame;
+        if (!_parts.ContainsKey(part)) return null;
+
+        if (_frameRoot is null)
+        {
+            _frameRoot = new Node3D { Name = "Frames" };
+            AddChild(_frameRoot);
+        }
+
+        frame = new Node3D { Name = part };
+        _frameRoot.AddChild(frame);
+        _frames[part] = frame;
+
+        // Where the part is now rather than at the origin until the next pose,
+        // because a still model may never pose again. Before the first pose
+        // the list is empty and the frame waits for it.
+        foreach (CubRt.Placement placement in _placements)
+        {
+            if (placement.Name != part) continue;
+            PlaceFrame(frame, placement);
+            break;
+        }
+
+        return frame;
+    }
+
+    // A part frame goes where its part goes, and is there when its part is:
+    // the pose's §6.5 visibility carries over, so a guest hung on a part a
+    // clip hides — the arrow on a bow's string before it is nocked — is hidden
+    // with it. The consumer's mask (`SetHiddenParts`) does NOT: that chooses
+    // which of the package's own drawings this instance shows, and a part it
+    // hides can still be the seat a guest is meant to be seen on.
+    private void PlaceFrame(Node3D frame, CubRt.Placement placement)
+    {
+        frame.Transform = CuboidyTransforms.OfFrame(placement.World, _voxelSize);
+        frame.Visible = placement.Visible;
+    }
 
     // The eight corners of every drawn part's box, in this node's own space —
     // corners rather than boxes, and per part rather than merged.
@@ -344,8 +462,13 @@ public partial class CuboidyModelInstance3D : Node3D
         Model = null;
         _parts.Clear();
         _sockets.Clear();
+        _frames.Clear();
         _placements.Clear();
         _socketFrames.Clear();
+        // The mask names parts of the package that is going away. Kept would be a set of names
+        // the next package has never heard of, quietly hiding whichever of them it happens to
+        // share.
+        _hidden.Clear();
 
         // Removed before they are freed, so a rebuild in the same frame does
         // not briefly have two rigs — `QueueFree` alone runs at the end of it.
@@ -354,6 +477,7 @@ public partial class CuboidyModelInstance3D : Node3D
         // editor.
         Discard(ref _rig);
         Discard(ref _socketRoot);
+        Discard(ref _frameRoot);
     }
 
     private void Discard(ref Node3D? node)

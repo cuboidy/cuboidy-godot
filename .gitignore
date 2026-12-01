@@ -12,3 +12,6 @@ obj/
 # It is a rendering OF a package, not part of one, and Godot imports every PNG
 # it finds as a texture.
 demo/models/*/snapshots/
+
+# Godot keeps the project file it upgraded from.
+*.csproj.old

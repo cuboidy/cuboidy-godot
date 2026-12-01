@@ -55,11 +55,13 @@ public static class CuboidyTransforms
     }
 
     /// <summary>
-    /// Where a socket sits. §7.8: position and orientation, and NO scale —
-    /// <paramref name="voxelSize"/> converts where the socket is, and must not
+    /// Where an attachment frame sits — a socket's (§7.8), or a part's own
+    /// pivot frame, which is the frame of a socket declared on the pivot with
+    /// no turn of its own. Position and orientation, and NO scale:
+    /// <paramref name="voxelSize"/> converts where the frame is, and must not
     /// reach whatever is attached to it.
     /// </summary>
-    public static Transform3D OfSocket(CubRt.Frame frame, float voxelSize)
+    public static Transform3D OfFrame(CubRt.Frame frame, float voxelSize)
     {
         var rotation = new Basis(new Quaternion(
             (float)frame.Quat.X, (float)frame.Quat.Y, (float)frame.Quat.Z, (float)frame.Quat.W));

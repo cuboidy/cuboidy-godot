@@ -1,22 +1,16 @@
-// `PackageLoader.LoadDirectory` read through Godot's `FileAccess` instead of
-// `System.IO`, so a package can be loaded from `res://` — including from
-// inside an exported `.pck`, where the files have no path on disk at all.
+// A package read through Godot's `FileAccess` instead of `System.IO`, so it
+// can be loaded from `res://` — including from inside an exported `.pck`,
+// where the files have no path on disk at all — or from `user://` or an
+// absolute OS path, which `FileAccess` takes alike.
 //
-// This REPLICATES that method's sequence rather than wrapping it, and the
-// library is explicit that this is the supported way in: "`ResolveProject`
-// takes a map of file texts and never touches IO — which is exactly why a C#
-// loader can reuse the decomposition... the SEQUENCE is the contract, not that
-// code." Everything below `LoadDirectory` is public and IO-free. The eight
-// steps below are its eight steps, in its order, and its comments are worth
-// reading before changing any of them.
-//
-// It also removes `ProjectSettings.GlobalizePath` from the addon: `FileAccess`
-// takes `res://`, `user://` and an absolute OS path alike, so one reader
-// covers a model shipped in the game and a model sitting somewhere on the
-// machine, which the globalized form only ever half-covered.
+// The walk itself is the library's: `PackageLoader.Load(directory, read)`
+// reads the manifest, the files it names and the palettes those name, and
+// resolves the project. This file only supplies `read`. It used to copy the
+// walk step for step, and a copy is how a palette the manifest names went
+// unread here as it did everywhere else (cuboidy aabae4d); handing over a
+// reader means the next such fix arrives with the library.
 
 using System;
-using System.Collections.Generic;
 using System.Text;
 using Godot;
 using Cub = Cuboidy;
@@ -26,68 +20,59 @@ namespace CuboidyGodot;
 
 public static class CuboidyPackageReader
 {
-    public static Cub.Result<CubRt.CuboidyModel> LoadModel(string directory)
+    public static Cub.Result<CubRt.CuboidyModel> LoadModel(string path)
     {
-        Cub.Result<Cub.CuboidyPackage> package = LoadDirectory(directory);
+        Cub.Result<Cub.CuboidyPackage> package = LoadDirectory(path);
         return package.Ok
             ? Cub.Result.Ok(CubRt.CuboidyModel.From(package.Value))
             : package.ToError<CubRt.CuboidyModel>();
     }
 
+    // `path` is a package directory — the folder holding `cuboidy.json` (SPEC
+    // §3) — or one `.json` file that is a whole model of one file.
+    //
     // Fails only on the MANIFEST — absent, not JSON, or not a valid §6
     // document. Everything the manifest referenced and could not be read comes
     // back as a diagnostic on `Project`, because a package with one unreadable
     // geometry file still has a manifest and a part list, and a caller
     // deciding what to do about it needs both.
-    public static Cub.Result<Cub.CuboidyPackage> LoadDirectory(string directory)
+    public static Cub.Result<Cub.CuboidyPackage> LoadDirectory(string path)
     {
-        if (directory is null) throw new ArgumentNullException(nameof(directory));
+        if (path is null) throw new ArgumentNullException(nameof(path));
 
-        string manifestPath = Combine(directory, Cub.Project.ManifestFile);
-        Cub.Result<string> manifestText = ReadPackageFile(manifestPath);
-        if (!manifestText.Ok) return manifestText.ToError<Cub.CuboidyPackage>();
+        // A package may also be ONE file, and then the path names that file
+        // rather than the folder holding it. This is not a relaxation of the
+        // format: §6.9 is explicit that an all-inline manifest never looks in
+        // the geometry list, which is what makes the one-file form possible.
+        // What is added here is only that such a manifest need not be CALLED
+        // `cuboidy.json` — a game keeping models people imported may file each
+        // under a name of its own (a content hash), and a folder of packages
+        // cannot hold twenty files of one name. So the reader answers the
+        // manifest's name with the file it was given.
+        //
+        // Everything else is unchanged: references still resolve against the
+        // folder the manifest sits in (§8), so a one-file package that names a
+        // file beside it still reads it, and one that names a file that is not
+        // there gets the same `missing` diagnostic any other package would.
+        bool single = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        string root = single ? Parent(path) : path;
 
-        Cub.Result<Cub.Manifest> parsed = Cub.ManifestReader.ParseManifestText(manifestText.Value);
-        if (!parsed.Ok)
+        Cub.Result<Cub.CuboidyPackage> loaded = Cub.PackageLoader.Load(root, reference =>
+            ReadPackageFile(single && reference == Cub.Project.ManifestFile ? path : Combine(root, reference)));
+
+        // A manifest failure names `<root>/cuboidy.json`; for a file under a
+        // name of its own, say that name instead.
+        if (!loaded.Ok && single)
         {
+            // The label `PackageLoader.Load` writes.
+            string named = root.Length == 0
+                ? Cub.Project.ManifestFile
+                : $"{root.TrimEnd(Separators)}/{Cub.Project.ManifestFile}";
             return Cub.Result.Err<Cub.CuboidyPackage>(
-                parsed.Code, $"{manifestPath}: {parsed.Message}", parsed.Path);
+                loaded.Code, loaded.Message.Replace(named, path), loaded.Path);
         }
 
-        Cub.Manifest manifest = parsed.Value;
-        var files = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        // Round one: everything the manifest names directly.
-        Cub.ProjectPaths paths = Cub.Project.ProjectFilePaths(manifest);
-        foreach (string reference in paths.Geometry) Stage(directory, reference, files);
-        foreach (string reference in paths.Animations) Stage(directory, reference, files);
-
-        // Round two: the §7.4 palette references, which only became visible
-        // once the geometry files above were parsed. The parse is thrown away
-        // — a package is a handful of small files, and parsing twice is
-        // cheaper than threading a callback through the resolver.
-        Cub.GeometryStage staged = Cub.Project.ResolveGeometries(manifest, files);
-        foreach (string reference in Cub.Project.PalettePathsOf(staged.Geometries))
-        {
-            Stage(directory, reference, files);
-        }
-
-        return Cub.Result.Ok(new Cub.CuboidyPackage(
-            directory, manifest, Cub.Project.ResolveProject(manifest, files), files));
-    }
-
-    // An unreadable reference is NOT reported here: `ResolveProject` already
-    // reports an absent map entry as `missing` against the package-relative
-    // path — the path the author wrote — and duplicating it would say the same
-    // thing twice in two vocabularies.
-    private static void Stage(
-        string directory,
-        string reference,
-        Dictionary<string, string> files)
-    {
-        if (files.ContainsKey(reference)) return;
-        Cub.Result<string> text = ReadPackageFile(Combine(directory, reference));
-        if (text.Ok) files[reference] = text.Value;
+        return loaded;
     }
 
     // UTF-8, and the BOM is NOT stripped — the whole reason this reads BYTES
@@ -103,15 +88,20 @@ public static class CuboidyPackageReader
     // Decoding is lossy for the same reason — `throwOnInvalidBytes: false`, so
     // a corrupt byte becomes U+FFFD and reaches the JSON parser instead of
     // failing here. Both flags mirror `PackageLoader.ReadPackageFile` exactly.
-    private static Cub.Result<string> ReadPackageFile(string path)
+    //
+    // Opened as a file of its own rather than through
+    // `FileAccess.GetFileAsBytes`, whose failure is read back off
+    // `FileAccess.GetOpenError` — one answer for the whole process, so a
+    // package read on a worker (`CuboidyModelCache.Prepare`) could be told of
+    // a failure the main thread had at the same moment, or miss its own. A
+    // file that does not open is null, and that is the answer.
+    private static string? ReadPackageFile(string path)
     {
-        byte[] bytes = FileAccess.GetFileAsBytes(path);
-        if (FileAccess.GetOpenError() != Error.Ok)
-        {
-            return Cub.Result.Err<string>(Cub.CuboidyErrorCode.Missing, $"cannot read {path}");
-        }
+        using FileAccess? file = FileAccess.Open(path, FileAccess.ModeFlags.Read);
+        if (file == null) return null;
 
-        return Cub.Result.Ok(new UTF8Encoding(false, false).GetString(bytes));
+        byte[] bytes = file.GetBuffer((long)file.GetLength());
+        return new UTF8Encoding(false, false).GetString(bytes);
     }
 
     // A package-relative §8 path is forward-slashed, and so is every path
@@ -124,5 +114,20 @@ public static class CuboidyPackageReader
     // virtual filesystem has no OS to hand it to, and a `.pck` lookup is a
     // literal match on the stored path.
     private static string Combine(string directory, string reference) =>
-        $"{directory.TrimEnd('/')}/{reference}".SimplifyPath();
+        directory.Length == 0 ? reference : $"{directory.TrimEnd('/')}/{reference}".SimplifyPath();
+
+    // The folder a one-file package sits in, which is what its own references
+    // resolve against (§8). Empty for a bare file name, which `Combine` then
+    // turns back into that same name.
+    //
+    // Both separators, because this is the one path that may have come from
+    // `System.IO.Path.Combine` — a package sitting in the player's own folder,
+    // rather than one addressed with a `res://` the engine spells itself.
+    private static string Parent(string file)
+    {
+        int cut = file.LastIndexOfAny(Separators);
+        return cut <= 0 ? string.Empty : file.Substring(0, cut);
+    }
+
+    private static readonly char[] Separators = { '/', '\\' };
 }

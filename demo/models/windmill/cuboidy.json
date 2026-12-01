@@ -1,6 +1,6 @@
 {
   "name": "windmill",
-  "version": "0.9",
+  "version": "0.12",
   "geometry": ["tower.json", "machinery.json"],
   "parts": [
     { "name": "base" },
