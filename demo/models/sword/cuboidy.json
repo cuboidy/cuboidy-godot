@@ -1,6 +1,6 @@
 {
   "name": "sword",
-  "version": "0.12",
+  "version": "0.13",
   "parts": [
     { "name": "grip" },
     { "name": "pommel", "parent": "grip", "position": [0, -3, 0] },
