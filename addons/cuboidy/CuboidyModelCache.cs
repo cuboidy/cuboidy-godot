@@ -49,6 +49,21 @@ public static class CuboidyModelCache
         set;
     }
 
+    /// <summary>
+    /// Whether a part is greedy-meshed (<see cref="CuboidyMeshBuilder.Stage(CubRt.MeshData, System.Func{int, int, int, int}, bool)"/>):
+    /// given the package's path, the model as loaded and a part's name. Null -- the default --
+    /// merges nothing. <c>(_, _, _) =&gt; true</c> merges every part; answer false for a part
+    /// whose faces something reads one cell at a time beyond what <see cref="CellTags"/> keeps
+    /// apart (a part that breaks apart voxel by voxel, say). Set before anything is meshed: a
+    /// package already in the cache keeps the meshes it was made with until
+    /// <see cref="Forget"/>. Called on the worker that reads the package.
+    /// </summary>
+    public static System.Func<string, CubRt.CuboidyModel, string, bool>? MergeFaces
+    {
+        get;
+        set;
+    }
+
     // Keyed by the package directory, which is what a caller names. Not
     // synchronised: nodes are built on the main thread, and a lock here would
     // be protecting against a caller that cannot exist yet. The same holds for
@@ -165,7 +180,8 @@ public static class CuboidyModelCache
             {
                 parts.Add(new KeyValuePair<string, CuboidyMeshBuilder.Staged>(
                     placement.Name, CuboidyMeshBuilder.Stage(model.BuildMesh(placement.Name),
-                        CellTags?.Invoke(modelPath, model, placement.Name))));
+                        CellTags?.Invoke(modelPath, model, placement.Name),
+                        MergeFaces?.Invoke(modelPath, model, placement.Name) == true)));
             }
         }
 

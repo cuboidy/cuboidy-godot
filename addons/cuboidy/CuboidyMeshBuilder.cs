@@ -82,12 +82,22 @@ public static class CuboidyMeshBuilder
 
     public static Staged Stage(CubRt.MeshData data) => Stage(data, null);
 
+    // The same, greedy-meshed first when `merge` (the library's
+    // `MeshMerge.MergeFaces`): coplanar opaque faces of one colour and
+    // material drawn as one quad — about four in five gone on the shipped
+    // models, the same surface. With `tag`, cells of different numbers are
+    // never merged, so every vertex still carries its own cell's number.
+    // Translucent faces stay one per voxel side.
+    public static Staged Stage(CubRt.MeshData data, System.Func<int, int, int, int>? tag, bool merge) =>
+        Stage(merge ? CubRt.MeshMerge.MergeFaces(data, tag) : data, tag);
+
     // The same, with a number for each cell carried on the vertices of its faces as UV.x: `tag`
     // answers for the cell at voxel (x, y, z), and null carries none (no UV array at all). The
-    // cell is read back off the face itself -- `BuildMesh` gives every face four vertices of its
-    // own, in the part's voxel coordinates, so the cell is the one half a voxel behind the face's
-    // middle along its normal -- which keeps the library's mesh as it is and puts what the
-    // numbers mean wholly with the consumer.
+    // cell is read back off the face itself -- every face has four vertices of its own, in the
+    // part's voxel coordinates, so the cell is the one half a voxel behind the face's middle along
+    // its normal -- which keeps the library's mesh as it is and puts what the numbers mean wholly
+    // with the consumer. A merged face spans cells of one number only, so the one behind its
+    // middle answers for all of them.
     public static Staged Stage(CubRt.MeshData data, System.Func<int, int, int, int>? tag)
     {
         int vertexCount = data.Positions.Length / 3;
