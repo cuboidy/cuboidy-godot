@@ -20,9 +20,10 @@ namespace CuboidyGodot;
 
 public static class CuboidyPackageReader
 {
-    public static Cub.Result<CubRt.CuboidyModel> LoadModel(string path)
+    public static Cub.Result<CubRt.CuboidyModel> LoadModel(
+        string path, Cub.ReferenceScope scope = Cub.ReferenceScope.Package)
     {
-        Cub.Result<Cub.CuboidyPackage> package = LoadDirectory(path);
+        Cub.Result<Cub.CuboidyPackage> package = LoadDirectory(path, scope);
         return package.Ok
             ? Cub.Result.Ok(CubRt.CuboidyModel.From(package.Value))
             : package.ToError<CubRt.CuboidyModel>();
@@ -36,7 +37,14 @@ public static class CuboidyPackageReader
     // back as a diagnostic on `Project`, because a package with one unreadable
     // geometry file still has a manifest and a part list, and a caller
     // deciding what to do about it needs both.
-    public static Cub.Result<Cub.CuboidyPackage> LoadDirectory(string path)
+    //
+    // References stay inside the package's folder unless `scope` says
+    // otherwise (SPEC §8): a `../` path is never opened by default. For a
+    // model received from elsewhere — a player's import filed under a name of
+    // its own beside other imports — pass `ReferenceScope.None`, so it is read
+    // from its one file and can name nothing beside it.
+    public static Cub.Result<Cub.CuboidyPackage> LoadDirectory(
+        string path, Cub.ReferenceScope scope = Cub.ReferenceScope.Package)
     {
         if (path is null) throw new ArgumentNullException(nameof(path));
 
@@ -54,11 +62,12 @@ public static class CuboidyPackageReader
         // folder the manifest sits in (§8), so a one-file package that names a
         // file beside it still reads it, and one that names a file that is not
         // there gets the same `missing` diagnostic any other package would.
+        // Hence `scope`: the folder of a one-file model is often not its own.
         bool single = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
         string root = single ? Parent(path) : path;
 
         Cub.Result<Cub.CuboidyPackage> loaded = Cub.PackageLoader.Load(root, reference =>
-            ReadPackageFile(single && reference == Cub.Project.ManifestFile ? path : Combine(root, reference)));
+            ReadPackageFile(single && reference == Cub.Project.ManifestFile ? path : Combine(root, reference)), scope);
 
         // A manifest failure names `<root>/cuboidy.json`; for a file under a
         // name of its own, say that name instead.
