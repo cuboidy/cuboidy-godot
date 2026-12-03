@@ -64,12 +64,36 @@ public static class CuboidyModelCache
         set;
     }
 
+    /// <summary>
+    /// Which files a package may read besides its manifest (SPEC §8;
+    /// <see cref="Cub.ReferenceScope"/>): given the package's path, the scope to load it
+    /// with. Null -- the default -- reads every package with <c>Package</c>, inside its own
+    /// folder. A game that draws models other players sent answers <c>None</c> for those, so
+    /// a received body cannot name a file at all, and the cache, which is what the drawing
+    /// nodes read through, enforces it. Set before anything is read: a package already in the
+    /// cache keeps what it was read with until <see cref="Forget"/>. Called on the worker that
+    /// reads the package.
+    /// </summary>
+    public static System.Func<string, Cub.ReferenceScope>? References
+    {
+        get;
+        set;
+    }
+
     // Keyed by the package directory, which is what a caller names. Not
     // synchronised: nodes are built on the main thread, and a lock here would
     // be protecting against a caller that cannot exist yet. The same holds for
     // `Pending`: a worker touches its own task and nothing in here.
     private static readonly Dictionary<string, Entry> Entries = new();
     private static readonly Dictionary<string, Ticket> Pending = new();
+
+    // Packages whose reading THREW -- a CellTags or MergeFaces that failed on
+    // them, or the meshing itself -- reported once and not read again until
+    // `Forget`. A package that merely does not load is not kept here: that
+    // is the file's state, which can change, and it costs a parse to find
+    // out. An exception from the consumer's own code is the same on every
+    // read, and without this it was thrown again on every draw.
+    private static readonly HashSet<string> Faulted = new();
 
     /// <summary>
     /// The package at <paramref name="modelPath"/>, loaded and meshed the first
@@ -85,6 +109,9 @@ public static class CuboidyModelCache
     ///
     /// A package already being prepared (<see cref="Prepare"/>) is finished
     /// here, waiting for whatever of the worker's part is left.
+    ///
+    /// A package whose reading threw is reported once and is null from then
+    /// on, until <see cref="Forget"/>; it is not thrown into the caller.
     /// </remarks>
     public static Entry? Get(string modelPath)
     {
@@ -92,6 +119,7 @@ public static class CuboidyModelCache
 
         bool live = Engine.IsEditorHint();
         if (!live && Entries.TryGetValue(modelPath, out Entry? cached)) return cached;
+        if (!live && Faulted.Contains(modelPath)) return null;
 
         if (!live && Pending.TryGetValue(modelPath, out Ticket? ahead))
         {
@@ -99,10 +127,10 @@ public static class CuboidyModelCache
             return Entries.GetValueOrDefault(modelPath);
         }
 
-        var ticket = new Ticket(modelPath, Task.FromResult(Read(modelPath)));
+        var ticket = new Ticket(modelPath, ReadNow(modelPath));
         ticket.Put(double.PositiveInfinity);
         Entry? entry = ticket.Complete();
-        if (entry != null && !live) Entries[modelPath] = entry;
+        if (!live) Keep(ticket, entry);
         return entry;
     }
 
@@ -118,7 +146,7 @@ public static class CuboidyModelCache
     public static Ticket? Prepare(string modelPath)
     {
         if (string.IsNullOrEmpty(modelPath) || Engine.IsEditorHint()) return null;
-        if (Entries.ContainsKey(modelPath)) return null;
+        if (Entries.ContainsKey(modelPath) || Faulted.Contains(modelPath)) return null;
         if (Pending.TryGetValue(modelPath, out Ticket? preparing)) return preparing;
 
         var ticket = new Ticket(modelPath, Task.Run(() => Read(modelPath)));
@@ -140,21 +168,39 @@ public static class CuboidyModelCache
         if (!ticket.Put(budgetMs)) return false;
 
         Pending.Remove(ticket.Path);
-        Entry? entry = ticket.Complete();
-        if (entry != null) Entries[ticket.Path] = entry;
+        Keep(ticket, ticket.Complete());
         return true;
     }
 
+    // What a finished ticket leaves behind: its entry, or, when reading threw,
+    // that it did.
+    private static void Keep(Ticket ticket, Entry? entry)
+    {
+        if (entry != null) Entries[ticket.Path] = entry;
+        else if (ticket.Threw) Faulted.Add(ticket.Path);
+    }
+
     /// <summary>
-    /// Drop one package, or <paramref name="modelPath"/> null for all of them.
-    /// For a consumer that swaps model files while running -- a mod reload, a
-    /// test that writes a package and reads it back. Nothing calls it in the
-    /// ordinary course of a game, where a package outlives the session.
+    /// Drop one package, or <paramref name="modelPath"/> null for all of them,
+    /// so the next draw reads it again -- and a package whose reading threw is
+    /// tried again too. For a consumer that is done with a set of packages --
+    /// leaving a world whose bodies other players brought -- or that swaps
+    /// model files while running: a mod reload, a test that writes a package
+    /// and reads it back. A package still being prepared is not dropped; it
+    /// comes in when it is finished.
     /// </summary>
     public static void Forget(string? modelPath = null)
     {
-        if (modelPath == null) Entries.Clear();
-        else Entries.Remove(modelPath);
+        if (modelPath == null)
+        {
+            Entries.Clear();
+            Faulted.Clear();
+        }
+        else
+        {
+            Entries.Remove(modelPath);
+            Faulted.Remove(modelPath);
+        }
     }
 
     // What a worker can do with a package: everything but the engine's part.
@@ -165,10 +211,26 @@ public static class CuboidyModelCache
         IReadOnlyList<KeyValuePair<string, CuboidyMeshBuilder.Staged>> Parts,
         double WorkMs);
 
+    // `Read` on this thread, with what it throws kept in the task rather than
+    // thrown here -- the same shape `Prepare`'s worker leaves, so one ticket
+    // handles both.
+    private static Task<Staging> ReadNow(string modelPath)
+    {
+        try
+        {
+            return Task.FromResult(Read(modelPath));
+        }
+        catch (System.Exception e)
+        {
+            return Task.FromException<Staging>(e);
+        }
+    }
+
     private static Staging Read(string modelPath)
     {
         var clock = Stopwatch.StartNew();
-        Cub.Result<CubRt.CuboidyModel> loaded = CuboidyPackageReader.LoadModel(modelPath);
+        Cub.ReferenceScope scope = References?.Invoke(modelPath) ?? Cub.ReferenceScope.Package;
+        Cub.Result<CubRt.CuboidyModel> loaded = CuboidyPackageReader.LoadModel(modelPath, scope);
         var parts = new List<KeyValuePair<string, CuboidyMeshBuilder.Staged>>();
         if (loaded.Ok)
         {
@@ -211,6 +273,10 @@ public static class CuboidyModelCache
         /// <summary>Whether it loaded; meaningful once <see cref="Done"/>.</summary>
         public bool Loaded { get; private set; }
 
+        /// <summary>Whether reading it threw (reported, and not tried again until
+        /// <see cref="Forget"/>); meaningful once <see cref="Done"/>.</summary>
+        public bool Threw => Work.IsFaulted;
+
         public int Parts => _meshes.Count;
         public double WorkMs { get; private set; }
         public double WaitedMs { get; private set; }
@@ -225,11 +291,14 @@ public static class CuboidyModelCache
 
         // Engine meshes from the staged parts until the budget is spent, waiting
         // for the worker first if it is not done. True once every part has one.
+        // A worker that threw has nothing to put, and is done.
         internal bool Put(double budgetMs)
         {
             var waiting = Stopwatch.StartNew();
-            Staging staging = Work.GetAwaiter().GetResult();
+            ((System.IAsyncResult)Work).AsyncWaitHandle.WaitOne();
             WaitedMs += waiting.Elapsed.TotalMilliseconds;
+            if (Work.IsFaulted) return true;
+            Staging staging = Work.Result;
             WorkMs = staging.WorkMs;
 
             int before = _next;
@@ -249,11 +318,19 @@ public static class CuboidyModelCache
         // The entry, with the package's complaints reported -- here rather than
         // from the node so that twenty bodies do not repeat one package's
         // complaints twenty times, and on the main thread rather than on the
-        // worker that read it. Null when the package did not load.
+        // worker that read it. Null when the package did not load, or reading
+        // it threw.
         internal Entry? Complete()
         {
             Done = true;
-            Staging staging = Work.GetAwaiter().GetResult();
+            if (Work.IsFaulted)
+            {
+                System.Exception e = Work.Exception!.GetBaseException();
+                GD.PushError($"cuboidy: cannot load '{Path}': reading it threw {e}");
+                return null;
+            }
+
+            Staging staging = Work.Result;
             if (!staging.Loaded.Ok)
             {
                 GD.PushError(
